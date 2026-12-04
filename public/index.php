@@ -477,6 +477,15 @@ elseif (preg_match('#^/pay/([A-Za-z0-9]+)$#', $path, $m)) {
             if (test_mode() && is_admin()) mock_pay_box($o['order_no']);
             echo '<p class="muted center small">支付完成后自动开通</p>';
         }
+        if ($o['status'] === 'pending') {
+            echo '<button class="btn wide ghost" style="margin-top:10px" type="button" onclick="checkPay(this)">我已支付，刷新状态</button>';
+            echo '<p class="muted center small" id="payhint" style="min-height:18px;margin-top:6px"></p>';
+            echo '<script>function checkPay(b){var t=b.innerText;b.disabled=true;b.innerText="检测中…";'
+               . 'fetch("/pay/' . e($o['order_no']) . '/status?ch=' . e($chosen) . '").then(function(r){return r.json();}).then(function(d){'
+               . 'if(d.paid){location.href="/order/' . e($o['order_no']) . '";return;}'
+               . 'var h=document.getElementById("payhint");if(h)h.innerText="还没收到支付结果，稍等几秒再试";b.disabled=false;b.innerText=t;'
+               . '}).catch(function(){b.disabled=false;b.innerText=t;});}</script>';
+        }
         echo '</div>';
     });
 }
