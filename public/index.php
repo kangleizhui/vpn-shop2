@@ -927,6 +927,23 @@ elseif ($path === '/query') {
             foreach ($list as $r) {
                 $st = (string)$r['status'];
                 [$stTxt, $stCls] = $map[$st] ?? [$st, ''];
+                // 已开通：先把真实到期状态算出来，列表里直接能看到
+                $expTs = 0; $quotaE = 0.0; $usedE = 0.0; $noExpire = false;
+                if ($st === 'provisioned') {
+                    $subRow = (int)($r['sub_id'] ?? 0) > 0 ? get_sub((int)$r['sub_id']) : null;
+                    if ($subRow) {
+                        $expTs  = strtotime((string)$subRow['expire_at']) ?: 0;
+                        $quotaE = (float)$subRow['quota_gb'];
+                        $usedE  = (float)$subRow['used_gb'];
+                    } else {
+                        $eff    = single_effective($r);
+                        $expTs  = (int)$eff['expire'];
+                        $quotaE = (float)$eff['quota'];
+                        $usedE  = (float)$eff['used'];
+                    }
+                    $noExpire = is_no_expire((int)($r['days'] ?? 0));
+                    if (!$noExpire && $expTs > 0 && $expTs < time()) { $stTxt = '已到期'; $stCls = 'bad'; }
+                }
                 echo '<div class="orderitem"><div><b>' . e($r['plan_name']) . '</b> <span class="pill ' . $stCls . '">' . e($stTxt) . '</span>';
                 echo ' · ¥' . e(money((float)$r['amount']));
                 if (!empty($r['region'])) echo ' · 🌍 ' . e($r['region']);
@@ -934,6 +951,18 @@ elseif ($path === '/query') {
                 if ($st === 'pending') {
                     $ts = (strtotime((string)$r['created_at']) ?: time()) + ORDER_TTL;
                     echo ' · <span class="cdwrap">剩余 <span class="cd" data-ts="' . (int)$ts . '">--</span></span>';
+                }
+                if ($st === 'provisioned') {
+                    if ($quotaE > 0 && $usedE >= $quotaE) echo ' · <span style="color:var(--warn)">流量已用尽</span>';
+                    if ($noExpire) {
+                        echo ' · <span style="color:var(--muted)">不限时</span>';
+                    } elseif ($expTs > 0 && $expTs < time()) {
+                        echo ' · <span style="color:var(--bad)">已于 ' . e(date('Y-m-d', $expTs)) . ' 到期</span>';
+                    } elseif ($expTs > 0) {
+                        $dLeft = max(0, (int)ceil(($expTs - time()) / 86400));
+                        echo ' · <span style="color:var(--ok)">剩 ' . $dLeft . ' 天</span>';
+                        echo ' · <span style="color:var(--muted)">' . e(date('Y-m-d', $expTs)) . ' 到期</span>';
+                    }
                 }
                 echo '</div></div>';
                 echo '<div style="display:flex;gap:6px;flex-wrap:wrap">';
