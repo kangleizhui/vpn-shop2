@@ -247,8 +247,17 @@ elseif ($path === '/buy') {
     if (!$plan) { flash('套餐不存在或已下架', 'err'); redirect('/'); }
     $servers = all_servers(true);
     $scope = plan_scope((int)$plan['id']);
+    // 从订阅页带过来的目标订阅（加量包用）
+    $target = trim((string)($_GET['sub'] ?? ''));
+    $tEmail = '';
+    if ($target !== '') {
+        $tSub0 = get_sub_by_token($target);
+        $tOrd0 = $tSub0 ? null : get_order_by_token($target);
+        if (!$tSub0 && !$tOrd0) { flash('订阅不存在或已失效', 'err'); redirect('/'); }
+        $tEmail = strtolower(trim((string)($tSub0 ? $tSub0['email'] : $tOrd0['email'])));
+    }
 
-    page('购买 ' . $plan['name'], function () use ($plan, $servers, $scope) {
+    page('购买 ' . $plan['name'], function () use ($plan, $servers, $scope, $target, $tEmail) {
         echo '<div class="panel narrow"><h2>' . e($plan['name']) . '</h2>';
         echo '<p class="muted">' . e(days_label($plan['days'])) . ' · ' . e(gb_text($plan['traffic_gb'])) . ' · ¥' . e(money((float)$plan['price'])) . '</p>';
         echo '<form method="post" action="/order">' . csrf_field();
@@ -256,7 +265,13 @@ elseif ($path === '/buy') {
 
         if (($plan['kind'] ?? 'normal') === 'topup') {
             echo '<div class="alert ok">流量加量包：只增加 <b>' . gb_text($plan['traffic_gb']) . '</b> 流量，<b>到期时间不变</b>，不延长天数。</div>';
-            echo '<label>邮箱（必须是已购买套餐的邮箱）<input type="email" name="email" required placeholder="you@example.com"></label>';
+            if ($tEmail !== '') {
+                echo '<div class="alert ok">正在为订阅 <b>' . e($tEmail) . '</b> 加量。</div>';
+                echo '<input type="hidden" name="email" value="' . e($tEmail) . '">';
+                echo '<input type="hidden" name="target" value="' . e($target) . '">';
+            } else {
+                echo '<label>邮箱（必须是已购买套餐的邮箱）<input type="email" name="email" required placeholder="you@example.com"></label>';
+            }
             echo '<label>联系方式（选填，QQ/微信）<input type="text" name="contact" placeholder="方便售后联系"></label>';
             echo '<button class="btn wide" type="submit">提交订单</button></form></div>';
             return;
@@ -298,14 +313,21 @@ elseif ($path === '/order' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     $plan = $st->fetch();
     if (!$plan) { flash('套餐不存在', 'err'); redirect('/'); }
     if (plan_kind($planId) === 'topup') {
+        $target = trim((string)($_POST['target'] ?? ''));
+        if ($target !== '') {
+            $tSub2 = get_sub_by_token($target);
+            $tOrd2 = $tSub2 ? null : get_order_by_token($target);
+            if (!$tSub2 && !$tOrd2) { flash('订阅不存在或已失效', 'err'); redirect('/buy?plan=' . $planId); }
+            $email = strtolower(trim((string)($tSub2 ? $tSub2['email'] : $tOrd2['email'])));
+        }
         if (!filter_var($email, FILTER_VALIDATE_EMAIL)) { flash('邮箱格式不正确', 'err'); redirect('/buy?plan=' . $planId); }
-        $chk = topup_check($email);
+        $chk = topup_check($email, $target);
         if (empty($chk['ok'])) { flash($chk['msg'], 'err'); redirect('/buy?plan=' . $planId); }
         $no = order_no();
-        $ins = db()->prepare("INSERT INTO orders (order_no,plan_id,plan_name,days,traffic_gb,amount,email,contact,status,created_at,server_id,region,note)
-                              VALUES (?,?,?,?,?,?,?,?,'pending',?,0,'加量包','topup')");
+        $ins = db()->prepare("INSERT INTO orders (order_no,plan_id,plan_name,days,traffic_gb,amount,email,contact,status,created_at,server_id,region,note,topup_target)
+                              VALUES (?,?,?,?,?,?,?,?,'pending',?,0,'加量包','topup',?)");
         $ins->execute([$no, (int)$plan['id'], (string)$plan['name'], 0, (float)$plan['traffic_gb'], (float)$plan['price'],
-                       $email, $contact, now()]);
+                       $email, $contact, now(), $target]);
         redirect('/pay/' . $no);
     }
 
@@ -669,6 +691,14 @@ elseif (preg_match('#^/s/([a-f0-9]{16,64})$#', $path, $m)) {
     echo '<p class="muted small">客户端里选择「订阅 / Subscription」→ 粘贴链接 → 更新即可。流量与到期时间会自动显示。</p>';
     echo '</div>';
 
+    $tps = topup_plans();
+    if ($tps && $quota > 0 && ($expireTs <= 0 || $expireTs > time())) {
+        echo '<div class="panel"><h3>流量加量包</h3><p class="muted small">只增加流量，到期时间不变</p>';
+        foreach ($tps as $tp) {
+            echo '<a class="btn wide" style="margin-top:8px" href="/buy?plan=' . (int)$tp['id'] . '&sub=' . e($token) . '">+' . e(gb_text((float)$tp['traffic_gb'])) . ' · ¥' . e(money((float)$tp['price'])) . '</a>';
+        }
+        echo '</div>';
+    }
     echo '<script src="/assets/qrcode.min.js"></script>';
     echo '<script>(function(){var el=document.getElementById("qr");if(el&&window.QRCode){new QRCode(el,{text:document.getElementById("suburl").value,width:196,height:196,correctLevel:QRCode.CorrectLevel.M});}})();'
        . 'function copySub(b){var i=document.getElementById("suburl");i.select();i.setSelectionRange(0,9999);try{navigator.clipboard.writeText(i.value);}catch(e){document.execCommand("copy");}b.innerText="已复制";setTimeout(function(){b.innerText="复制";},1500);}'
@@ -1068,7 +1098,7 @@ elseif ($path === '/admin') {
         /* KPI */
         echo '<div class="kpis">';
         $kpis = [
-            ['用户总数', count($rows), '人', ''],
+            ['用户总数', count(array_unique(array_column($rows, 'email'))), '人', ''],
             ['在线用户', $online, '人', $online ? 'ok' : ''],
             ['今日流量', number_format($usedToday, 2), 'GB', ''],
             ['累计流量', number_format($totalUsed, 2), 'GB', ''],
@@ -1524,6 +1554,7 @@ elseif ($path === '/admin/subs/new') {
         echo '<div class="panel narrow"><h2>添加用户</h2>';
         echo '<p class="muted small">管理员手动开通，不经过支付。邮箱已有订阅时（全地区）会自动叠加流量和天数。</p>';
         if ($err !== '') echo '<div class="alert err">' . e($err) . '</div>';
+        if ($latePaid) echo '<div class="alert warn">该订单在失效后才完成支付，系统已正常开通。</div>';
         echo '<form method="post">' . csrf_field();
         echo '<label>类型</label>';
         echo '<div class="row2" style="margin-bottom:6px">';
@@ -2166,7 +2197,9 @@ elseif (preg_match('#^/admin/orders/([A-Za-z0-9]+)/edit$#', $path, $m)) {
         ? date('Y-m-d', strtotime((string)$o['expire_at']))
         : date('Y-m-d', (strtotime((string)$o['paid_at']) ?: time()) + (int)$o['days'] * 86400);
     $accs = order_accounts((int)$o['id']);
-    page('编辑用户', function () use ($o, $accs, $err, $expDefault) {
+    $latePaid = ($o['paid_at'] ?? '') !== '' && ($o['created_at'] ?? '') !== ''
+        && (strtotime((string)$o['paid_at']) - strtotime((string)$o['created_at'])) > 86400;
+    page('编辑用户', function () use ($o, $accs, $err, $expDefault, $latePaid) {
         echo '<div class="panel narrow"><h2>编辑用户 · ' . e((string)$o['order_no']) . '</h2>';
         echo '<p class="muted small">' . e((string)$o['plan_name']) . ' · ' . e((string)($o['region'] ?? '')) . '</p>';
         if ($err !== '') echo '<div class="alert err">' . e($err) . '</div>';

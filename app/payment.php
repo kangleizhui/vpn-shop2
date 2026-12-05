@@ -100,7 +100,23 @@ function order_accounts(int $orderId): array {
     return $st->fetchAll();
 }
 /** 加量包前置检查：该邮箱有没有可充值的订阅 */
-function topup_check(string $email): array {
+function topup_check(string $email, string $target = ''): array {
+    // 指定订阅：只校验这一份，避免“最近一单”加错
+    if ($target !== '') {
+        $ts = get_sub_by_token($target);
+        if ($ts) {
+            if (strtolower((string)$ts['email']) !== strtolower($email)) return ['ok' => false, 'msg' => '订阅与邮箱不匹配'];
+            if (strtotime((string)$ts['expire_at']) < time()) return ['ok' => false, 'msg' => '该订阅已到期，请先续费再买加量包'];
+            return ['ok' => true, 'type' => 'pool'];
+        }
+        $to = get_order_by_token($target);
+        if (!$to) return ['ok' => false, 'msg' => '订阅不存在或已失效'];
+        if (strtolower((string)$to['email']) !== strtolower($email)) return ['ok' => false, 'msg' => '订阅与邮箱不匹配'];
+        $eff = single_effective($to);
+        if ((int)$eff['expire'] > 0 && (int)$eff['expire'] < time()) return ['ok' => false, 'msg' => '该订阅已到期，请先续费再买加量包'];
+        if ((float)$eff['quota'] <= 0) return ['ok' => false, 'msg' => '原订阅是不限量套餐，无需加量'];
+        return ['ok' => true, 'type' => 'single'];
+    }
     $sub = get_sub_by_email($email);
     if ($sub) {
         if (strtotime((string)$sub['expire_at']) < time()) return ['ok' => false, 'msg' => '该订阅已到期，请先续费再买加量包'];
@@ -116,6 +132,15 @@ function topup_check(string $email): array {
     if ($ts > 0 && $ts < time()) return ['ok' => false, 'msg' => '该订阅已到期，请先续费再买加量包'];
     if ((float)$prev['traffic_gb'] <= 0) return ['ok' => false, 'msg' => '原订阅是不限量套餐，无需加量'];
     return ['ok' => true, 'type' => 'single'];
+}
+
+/** 当前在售的加量包套餐（按价格从低到高） */
+function topup_plans(): array {
+    return db()->query("SELECT * FROM plans WHERE kind='topup' AND enabled=1 ORDER BY price ASC, id ASC")->fetchAll();
+}
+function topup_plan(): ?array {
+    $all = topup_plans();
+    return $all ? $all[0] : null;
 }
 
 function plan_kind(int $planId): string {
@@ -134,8 +159,19 @@ function provision_topup(array $o): array {
     $orderId = (int)$o['id'];
     if ($gb <= 0) return ['ok' => false, 'msg' => '加量流量不合法'];
 
+    // 指定订阅：精确命中，避免加到“最近一单”
+    $target = trim((string)($o['topup_target'] ?? ''));
+    $tsub = null; $tprev = null;
+    if ($target !== '') {
+        $tsub = get_sub_by_token($target);
+        if (!$tsub) $tprev = get_order_by_token($target);
+        if (!$tsub && !$tprev) return ['ok' => false, 'msg' => '目标订阅不存在或已失效'];
+        $temail = strtolower((string)($tsub ? $tsub['email'] : $tprev['email']));
+        if ($temail !== strtolower($email)) return ['ok' => false, 'msg' => '目标订阅与订单邮箱不一致'];
+    }
+
     // 1) 全地区共享池
-    $sub = get_sub_by_email($email);
+    $sub = $tsub ?: ($target === '' ? get_sub_by_email($email) : null);
     if ($sub) {
         $expired = strtotime((string)$sub['expire_at']) < time();
         if ($expired) return ['ok' => false, 'msg' => '该订阅已到期，请先续费再买加量包'];
@@ -148,10 +184,14 @@ function provision_topup(array $o): array {
         return ['ok' => true, 'msg' => '已加 ' . number_format($gb, 2) . ' GB 到共享池，到期时间不变'];
     }
 
-    // 2) 单地区：最近一个已开通订单
-    $st = db()->prepare("SELECT * FROM orders WHERE LOWER(email)=? AND status='provisioned' AND note='single' ORDER BY id DESC LIMIT 1");
-    $st->execute([strtolower($email)]);
-    $prev = $st->fetch();
+    // 2) 单地区：指定订单优先，否则取最近一个已开通订单
+    $prev = $tprev;
+    if (!$prev) {
+        if ($target !== '') return ['ok' => false, 'msg' => '目标订阅不是可加量的订阅'];
+        $st = db()->prepare("SELECT * FROM orders WHERE LOWER(email)=? AND status='provisioned' AND note='single' ORDER BY id DESC LIMIT 1");
+        $st->execute([strtolower($email)]);
+        $prev = $st->fetch();
+    }
     if (!$prev) return ['ok' => false, 'msg' => '该邮箱没有可充值的订阅'];
 
     $prevExp = trim((string)($prev['expire_at'] ?? ''));
@@ -185,13 +225,21 @@ function plan_scope(int $planId): string {
 }
 
 function mark_paid(string $orderNo, string $tradeNo = '', string $method = ''): void {
+    $before = get_order($orderNo);
+    $wasExpired = $before && ($before['status'] ?? '') === 'expired';
     $st = db()->prepare("UPDATE orders SET status='paid', paid_at=?, trade_no=?, pay_method=CASE WHEN ?<>'' THEN ? ELSE pay_method END
                          WHERE order_no=? AND status IN ('pending','expired')");
     $st->execute([now(), $tradeNo, $method, $method, $orderNo]);
     // 原子抢占：只有把 pending 改成 paid 的那一次请求才去开通，避免重复回调重复建号
     if ($st->rowCount() === 0) return;
     $o = get_order($orderNo);
-    if ($o) provision_order((int)$o['id']);
+    if ($o) {
+        $r = provision_order((int)$o['id']);
+        if ($wasExpired) {
+            slog('warn', "失效订单 {$orderNo} 在过期后被支付，已" . (!empty($r['ok']) ? '正常开通' : '尝试开通失败：' . ($r['msg'] ?? ''))
+                . '（下单 ' . ($before['created_at'] ?? '') . '）');
+        }
+    }
 }
 
 /**
@@ -242,13 +290,17 @@ function provision_on_server(array $o, array $srv): array {
         try {
             $u = $panel->getUser((string)$prev['uuid']);
             if (!empty($u['uuid']) && empty($u['deleted'])) {
-                $oldDays = (int)($u['package_days'] ?? 0);
-                $startTs = strtotime((string)($u['start_date'] ?? date('Y-m-d'))) ?: time();
-                $remain = max(0, (int)ceil((($startTs + $oldDays * 86400) - time()) / 86400));
+                $oldDays  = (int)($u['package_days'] ?? 0);
+                $oldLimit = (float)($u['usage_limit_GB'] ?? 0);
+                $startTs  = strtotime((string)($u['start_date'] ?? date('Y-m-d'))) ?: time();
+                // 四舍五入，避免每次续费向上取整都多送一天
+                $remain  = max(0, (int)round((($startTs + $oldDays * 86400) - time()) / 86400));
                 $newDays = $remain + (int)$o['days'];
-                $newLimit = (float)($u['usage_limit_GB'] ?? 0) + (float)$o['traffic_gb'];
+                // 原账号不限时（纯流量），续费后仍保持不限时
+                if ($oldDays >= NO_EXPIRE_DAYS) $newDays = max($newDays, NO_EXPIRE_DAYS);
                 $patch = ['package_days' => $newDays, 'start_date' => date('Y-m-d'), 'enable' => true];
-                if ($newLimit > 0) $patch['usage_limit_GB'] = $newLimit;
+                // 原账号不限量（0）就保持不限量，不能被一次续费改成限量
+                if ($oldLimit > 0) $patch['usage_limit_GB'] = $oldLimit + (float)$o['traffic_gb'];
                 $panel->updateUser((string)$prev['uuid'], $patch);
                 return ['uuid' => (string)$prev['uuid'], 'sub_url' => $panel->subUrl((string)$prev['uuid']), 'action' => 'renew'];
             }
@@ -312,7 +364,7 @@ function provision_pool(array $o): array {
     }
     $quota = (float)$sub['quota_gb'];
     $used = (float)$sub['used_gb'];
-    $remainDays = max(1, (int)ceil((strtotime((string)$sub['expire_at']) - time()) / 86400));
+    $remainDays = max(1, (int)round((strtotime((string)$sub['expire_at']) - time()) / 86400));
 
     $done = []; $errs = [];
     foreach ($servers as $srv) {
@@ -349,7 +401,7 @@ function provision_pool(array $o): array {
             }
 
             $name = 'p' . substr(preg_replace('/[^a-zA-Z0-9]/', '', (string)$o['email']), 0, 10) . '-' . substr((string)$sub['token'], 0, 4);
-            $u = $panel->createUser($name, $remainDays, $quota > 0 ? (float)ceil($allowance) : 0.0, (string)$o['email']);
+            $u = $panel->createUser($name, $remainDays, $quota > 0 ? round($allowance, 2) : 0.0, (string)$o['email']);
             $uuid = (string)$u['uuid'];
             $subUrl = $panel->subUrl($uuid);
 

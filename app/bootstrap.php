@@ -247,6 +247,7 @@ function init_schema_sqlite(PDO $pdo): void {
         'sub_token' => "TEXT NOT NULL DEFAULT ''",
         'sub_id'    => "INTEGER NOT NULL DEFAULT 0",
         'used_gb'   => "REAL NOT NULL DEFAULT 0",
+        'topup_target' => "TEXT NOT NULL DEFAULT ''",
     ] as $col => $def) {
         if (!in_array($col, $cols, true)) $pdo->exec("ALTER TABLE orders ADD COLUMN $col $def");
     }

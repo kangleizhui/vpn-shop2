@@ -32,8 +32,10 @@ function create_sub(string $email, float $quotaGb, int $days): array {
 function extend_sub(array $sub, float $quotaGb, int $days): array {
     $base = max(time(), strtotime((string)$sub['expire_at']) ?: time());
     $expire = date('Y-m-d H:i:s', $base + $days * 86400);
-    $st = db()->prepare("UPDATE subs SET quota_gb=quota_gb+?, expire_at=?, status='active' WHERE id=?");
-    $st->execute([$quotaGb, $expire, (int)$sub['id']]);
+    // 原池不限量（quota<=0）就保持不限量
+    $newQuota = (float)$sub['quota_gb'] > 0 ? (float)$sub['quota_gb'] + $quotaGb : 0.0;
+    $st = db()->prepare("UPDATE subs SET quota_gb=?, expire_at=?, status='active' WHERE id=?");
+    $st->execute([$newQuota, $expire, (int)$sub['id']]);
     return get_sub((int)$sub['id']);
 }
 
@@ -131,7 +133,7 @@ function pool_sync(int $subId, bool $enforce = true): array {
         db()->prepare("UPDATE subs SET status=? WHERE id=?")->execute([$status, $subId]);
     } else {
         // 每台账号的额度 = 总池 - 其他账号已用（等价于该账号还能用多少）
-        $remainDays = max(1, (int)ceil((strtotime((string)$sub['expire_at']) - time()) / 86400));
+        $remainDays = max(1, (int)round((strtotime((string)$sub['expire_at']) - time()) / 86400));
         foreach ($items as $it) {
             $others = max(0.0, $totalUsed - $it['usage']);
             // quota=0 表示不限量：限额置 0（面板按不限处理）
