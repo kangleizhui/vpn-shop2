@@ -217,6 +217,7 @@ if ($path === '/') {
         echo '<div class="spec"><span>最低价格</span><b>¥' . e(money($min)) . '</b></div>';
         echo '<div class="spec"><span>开通方式</span><b>自动<em>支付后</em></b></div>';
         echo '<div class="spec"><span>服务状态</span><b style="color:' . (shop_ready() ? 'var(--ok)' : 'var(--muted)') . '">' . (shop_ready() ? '运行中' : '待配置') . '</b></div>';
+        echo '<div class="panelnote"><b>多协议订阅</b>Clash · sing-box · v2rayN 自动识别<span>用量与到期随时可查</span></div>';
         echo '</aside></section>';
 
         if (!shop_ready()) {
