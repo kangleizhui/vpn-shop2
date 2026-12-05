@@ -244,10 +244,10 @@ function stats_snapshot(): void {
     $start = $prevUsed === false ? 0.0 : (float)$prevUsed;
     if (db_driver() === 'mysql') {
         $st = db()->prepare("INSERT INTO stats_daily (d,start_gb,used_gb,orders,revenue) VALUES (?,?,?,?,?)
-                             ON DUPLICATE KEY UPDATE used_gb=GREATEST(used_gb,VALUES(used_gb)), orders=VALUES(orders), revenue=VALUES(revenue)");
+                             ON DUPLICATE KEY UPDATE used_gb=VALUES(used_gb), orders=VALUES(orders), revenue=VALUES(revenue)");
     } else {
         $st = db()->prepare("INSERT INTO stats_daily (d,start_gb,used_gb,orders,revenue) VALUES (?,?,?,?,?)
-                             ON CONFLICT(d) DO UPDATE SET used_gb=MAX(used_gb,excluded.used_gb), orders=excluded.orders, revenue=excluded.revenue");
+                             ON CONFLICT(d) DO UPDATE SET used_gb=excluded.used_gb, orders=excluded.orders, revenue=excluded.revenue");
     }
     $st->execute([$d, $start, $used, $cnt, $rev]);
 }

@@ -479,7 +479,7 @@ function set_setting(string $k, string $v): void {
 }
 function gb_text($gb): string {
     $gb = (float)$gb;
-    if ($gb <= 0) return '0';
+    if ($gb <= 0) return '0 MB';
     if ($gb < 1) {
         $mb = (int)round($gb * 1024);
         return max(1, $mb) . ' MB';
@@ -494,7 +494,7 @@ function gb_text($gb): string {
 /** 数字+单位分开：50<em>MB</em> —— 用于大号数值展示 */
 function gb_html($gb): string {
     $t = gb_text($gb);
-    if ($t === '0') return '0<em>GB</em>';
+    if ($t === '0 MB') return '0<em>MB</em>';
     $p = explode(' ', $t, 2);
     return $p[0] . '<em>' . ($p[1] ?? 'GB') . '</em>';
 }
