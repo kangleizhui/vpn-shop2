@@ -1121,11 +1121,14 @@ elseif ($path === '/admin') {
     $abnormal   = count(array_filter($rows, fn($r) => in_array($r['status'], ['exhausted', 'expired'], true)));
     $usageRate  = $totalQuota > 0 ? $totalUsed / $totalQuota * 100 : 0;
 
-    // 在线（5 分钟内活动过）
-    $since5 = date('Y-m-d H:i:s', $nowTs - 300);
-    $q5 = db()->quote($since5);
-    $online = (int)db()->query("SELECT COUNT(*) FROM sub_accounts WHERE last_seen >= {$q5}")->fetchColumn()
-            + (int)db()->query("SELECT COUNT(*) FROM order_accounts WHERE last_seen >= {$q5}")->fetchColumn();
+    // 在线（10 分钟内活动过）：按邮箱去重，同一个人多台设备/多个账号只算 1
+    $since10 = date('Y-m-d H:i:s', $nowTs - 600);
+    $q10 = db()->quote($since10);
+    $online = (int)db()->query("SELECT COUNT(*) FROM (
+            SELECT DISTINCT LOWER(s.email) AS k FROM sub_accounts a JOIN subs s ON s.id=a.sub_id WHERE a.last_seen >= {$q10}
+            UNION
+            SELECT DISTINCT LOWER(o.email) AS k FROM order_accounts a JOIN orders o ON o.id=a.order_id WHERE a.last_seen >= {$q10}
+        ) WHERE k <> ''")->fetchColumn();
 
     // 今日 / 累计
     $today = date('Y-m-d');
@@ -1540,11 +1543,14 @@ elseif ($path === '/admin/users') {
         echo '</form>';
         echo '<p class="muted small">共 ' . count($users) . ' 位用户。</p>';
         if (!$users) { echo '<div class="panel"><p class="muted">没有符合条件的用户。带筛选条件时点「重置」看全部。</p></div>'; return; }
-        echo '<table><tr><th>用户</th><th>类型</th><th>已用 / 总量</th><th>到期</th><th>最近使用</th><th>操作</th></tr>';
+        $onlineSince = time() - 600;
+        echo '<table><tr><th>用户</th><th>状态</th><th>类型</th><th>已用 / 总量</th><th>到期</th><th>最近使用</th><th>操作</th></tr>';
         foreach ($users as $u) {
             $pct = $u['quota'] > 0 ? $u['used'] / $u['quota'] * 100 : 0;
             $fresh = $u['expire'] !== '' && strtotime($u['expire']) < time();
+            $isOnline = $u['seen'] !== '' && (strtotime((string)$u['seen']) ?: 0) >= $onlineSince;
             echo '<tr><td><b>' . e($u['email']) . '</b></td>';
+            echo '<td>' . ($isOnline ? '<span class="pill ok">在线</span>' : '<span class="pill">离线</span>') . '</td>';
             echo '<td>';
             if ($u['pool']) echo '<span class="pill t-all">全地区</span> ';
             if ($u['singles']) echo '<span class="pill t-single">单地区×' . count($u['singles']) . '</span>';
