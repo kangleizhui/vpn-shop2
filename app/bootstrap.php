@@ -66,6 +66,8 @@ function db(): PDO {
         ]);
         $pdo->exec('PRAGMA journal_mode=WAL');
         $pdo->exec('PRAGMA busy_timeout=5000');
+        $pdo->exec('PRAGMA synchronous=NORMAL');
+        $pdo->exec('PRAGMA temp_store=MEMORY');
     }
 
     init_schema($pdo);
@@ -252,6 +254,15 @@ function init_schema_sqlite(PDO $pdo): void {
         if (!in_array($col, $cols, true)) $pdo->exec("ALTER TABLE orders ADD COLUMN $col $def");
     }
     $pdo->exec("CREATE INDEX IF NOT EXISTS idx_orders_email ON orders(email)");
+    // 常用查询索引（LOWER(email) 用表达式索引，避免全表扫描）
+    foreach ([
+        "CREATE INDEX IF NOT EXISTS idx_orders_email_lower ON orders(lower(email))",
+        "CREATE INDEX IF NOT EXISTS idx_orders_sub_token ON orders(sub_token)",
+        "CREATE INDEX IF NOT EXISTS idx_orders_uuid ON orders(uuid)",
+        "CREATE INDEX IF NOT EXISTS idx_orders_status_note ON orders(status, note)",
+        "CREATE INDEX IF NOT EXISTS idx_oa_uuid ON order_accounts(uuid)",
+        "CREATE INDEX IF NOT EXISTS idx_sa_last_seen ON sub_accounts(last_seen)",
+    ] as $sql) { try { $pdo->exec($sql); } catch (Throwable $e) {} }
     $pdo->exec("CREATE TABLE IF NOT EXISTS logs (id INTEGER PRIMARY KEY AUTOINCREMENT, ts TEXT NOT NULL, level TEXT NOT NULL, msg TEXT NOT NULL)");
 
     $pdo->exec("CREATE TABLE IF NOT EXISTS order_accounts (
@@ -278,6 +289,10 @@ function init_schema_sqlite(PDO $pdo): void {
         created_at TEXT NOT NULL DEFAULT '',
         last_sync TEXT NOT NULL DEFAULT ''
     )");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_subs_email_lower ON subs(lower(email))");
+    $pdo->exec("CREATE TABLE IF NOT EXISTS rate_hits (id INTEGER PRIMARY KEY AUTOINCREMENT, k TEXT NOT NULL, ts TEXT NOT NULL)");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_rate_k ON rate_hits(k, ts)");
+    $pdo->exec("CREATE INDEX IF NOT EXISTS idx_subs_status_expire ON subs(status, expire_at)");
     $pdo->exec("CREATE TABLE IF NOT EXISTS sub_accounts (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         sub_id INTEGER NOT NULL,
@@ -468,6 +483,13 @@ function gb_text($gb): string {
     }
     return rtrim(rtrim(number_format($gb, 3, '.', ''), '0'), '.') . ' GB';
 }
+/** 数字+单位分开：50<em>MB</em> —— 用于大号数值展示 */
+function gb_html($gb): string {
+    $t = gb_text($gb);
+    if ($t === '0') return '0<em>GB</em>';
+    $p = explode(' ', $t, 2);
+    return $p[0] . '<em>' . ($p[1] ?? 'GB') . '</em>';
+}
 function has_admin(): bool { return setting('admin_user') !== '' && setting('admin_hash') !== ''; }
 
 /* ---------- 加密（面板密码 / SMTP 密码） ---------- */
@@ -494,6 +516,21 @@ function secret_decrypt(string $stored): string {
 }
 
 /* ---------- 登录失败限流 ---------- */
+/** 简单限速：窗口内超过 limit 次返回 false */
+function rate_hit(string $key, int $limit, int $minutes): bool {
+    try {
+        $since = date('Y-m-d H:i:s', time() - $minutes * 60);
+        $st = db()->prepare("SELECT COUNT(*) FROM rate_hits WHERE k=? AND ts>=?");
+        $st->execute([$key, $since]);
+        if ((int)$st->fetchColumn() >= $limit) return false;
+        db()->prepare("INSERT INTO rate_hits (k,ts) VALUES (?,?)")->execute([$key, now()]);
+        if (random_int(1, 20) === 1) {
+            db()->prepare("DELETE FROM rate_hits WHERE ts<?")->execute([date('Y-m-d H:i:s', time() - 86400)]);
+        }
+        return true;
+    } catch (Throwable $e) { return true; }
+}
+
 function login_ip(): string { return substr((string)($_SERVER['REMOTE_ADDR'] ?? 'cron'), 0, 60); }
 function login_fails(string $ip, int $minutes = 10): int {
     try {

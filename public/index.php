@@ -16,11 +16,17 @@ $path = rtrim(parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH) ?: '/', '/
 if ($path === '') $path = '/';
 
 /* ================= 视图 ================= */
+
+
 function page_head(string $title): void {
     $site = cfg('site_name', '云商城');
     echo '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">';
     echo '<meta name="viewport" content="width=device-width,initial-scale=1">';
     echo '<title>' . e($title) . ' - ' . e($site) . '</title>';
+    echo '<meta name="description" content="' . e($site) . '：高速稳定的节点订阅服务，多地区可选，支付后自动开通。">';
+    echo '<meta name="theme-color" content="' . e(theme_params()['primary']) . '">';
+    echo '<meta property="og:title" content="' . e($title) . ' - ' . e($site) . '">';
+    echo '<meta property="og:description" content="高速稳定的节点订阅服务，多地区可选，支付后自动开通。">';
     echo '<link rel="stylesheet" href="/assets/style.css?v=' . (@filemtime(__DIR__ . '/assets/style.css') ?: '1') . '">';
     echo theme_css();
     echo '</head><body>';
@@ -200,9 +206,18 @@ if ($path === '/') {
     $servers = all_servers(true);
     page('首页', function () use ($plans, $servers) {
         $min = $plans ? min(array_map(fn($p) => (float)$p['price'], $plans)) : 0;
-        echo '<section class="hero"><h1>高速稳定 · 全球节点</h1>';
+        echo '<section class="hero"><div class="hero-copy">';
+        echo '<div class="eyebrow">Global Relay Network</div>';
+        echo '<h1>高速稳定<br><span class="hl">全球节点</span></h1>';
         echo '<p class="sub">一键接入，多协议支持，解锁 Google / YouTube / ChatGPT。最低 ¥' . e(money($min)) . ' 起。</p>';
-        echo '<div class="chips"><span>✅ 多协议</span><span>✅ 不限速</span><span>✅ 秒开</span><span>✅ 自动开通</span></div></section>';
+        echo '<div class="chips"><span>✅ 多协议</span><span>✅ 不限速</span><span>✅ 秒开</span><span>✅ 自动开通</span></div>';
+        echo '<div class="hero-cta"><a class="btn" href="#plans">选择套餐</a><a class="btn ghost" href="/query">查询订阅</a></div>';
+        echo '</div><aside class="hero-panel"><div class="panelhd"><span class="dot"></span>Network Status</div>';
+        echo '<div class="spec"><span>可用节点</span><b>' . count($servers) . '<em>个</em></b></div>';
+        echo '<div class="spec"><span>最低价格</span><b>¥' . e(money($min)) . '</b></div>';
+        echo '<div class="spec"><span>开通方式</span><b>自动<em>支付后</em></b></div>';
+        echo '<div class="spec"><span>服务状态</span><b style="color:' . (shop_ready() ? 'var(--ok)' : 'var(--muted)') . '">' . (shop_ready() ? '运行中' : '待配置') . '</b></div>';
+        echo '</aside></section>';
 
         if (!shop_ready()) {
             echo '<div class="alert warn">暂无可用节点，请稍后再来。</div>';
@@ -214,7 +229,7 @@ if ($path === '/') {
             echo '</section>';
         }
 
-        echo '<section class="plans">';
+        echo '<section class="plans" id="plans">';
         foreach ($plans as $p) {
             echo '<div class="card plan' . ($p['badge'] !== '' ? ' featured' : '') . '">';
             if ($p['badge'] !== '') echo '<div class="badge">' . e($p['badge']) . '</div>';
@@ -304,6 +319,10 @@ elseif ($path === '/buy') {
 
 elseif ($path === '/order' && $_SERVER['REQUEST_METHOD'] === 'POST') {
     csrf_check();
+    if (!is_admin() && !rate_hit('order:' . login_ip(), 20, 60)) {
+        flash('下单太频繁，请稍后再试', 'err');
+        redirect('/');
+    }
     $planId = (int)($_POST['plan_id'] ?? 0);
     $serverId = (int)($_POST['server_id'] ?? 0);
     $email  = strtolower(trim((string)($_POST['email'] ?? '')));
@@ -670,15 +689,17 @@ elseif (preg_match('#^/s/([a-f0-9]{16,64})$#', $path, $m)) {
     }
     echo '</div></div>';
 
+    // 池订阅没有 $order；顺带把“不限时”判断统一（剩余超过 10 年视为不限时）
+    $ordDays = $sub ? (($daysLeft > 3650) ? NO_EXPIRE_DAYS : 0) : (int)($order['days'] ?? 0);
     echo '<div class="substats">';
-    echo '<div><span>已用流量</span><b>' . e(number_format($used, 2)) . '<em>GB</em></b></div>';
-    echo '<div><span>剩余流量</span><b>' . ($quota > 0 ? e(number_format($left, 2)) . '<em>GB</em>' : '不限量') . '</b></div>';
-    echo '<div><span>到期时间</span><b class="sm">' . e(expire_label($expireTs, (int)$order['days'])) . '</b></div>';
-    echo '<div><span>剩余天数</span><b>' . (is_no_expire((int)$order['days']) ? '不限时' : ($daysLeft >= 0 ? $daysLeft . '<em>天</em>' : '—')) . '</b></div>';
+    echo '<div><span>已用流量</span><b>' . gb_html($used) . '</b></div>';
+    echo '<div><span>剩余流量</span><b>' . ($quota > 0 ? gb_html($left) : '不限量') . '</b></div>';
+    echo '<div><span>到期时间</span><b class="sm">' . e(expire_label($expireTs, $ordDays)) . '</b></div>';
+    echo '<div><span>剩余天数</span><b>' . (is_no_expire($ordDays) ? '不限时' : ($daysLeft >= 0 ? $daysLeft . '<em>天</em>' : '—')) . '</b></div>';
     echo '</div>';
 
     echo '<div class="progress big"><i class="' . $barCls . '" style="width:' . pct_width($pct) . '"></i></div>';
-    echo '<div class="muted small" style="margin-top:8px">' . ($quota > 0 ? '已用 ' . e(number_format($used, 2)) . ' / ' . e(number_format($quota, 0)) . ' GB（' . pct_text($pct) . '）' : '已用 ' . e(number_format($used, 2)) . ' GB（不限量）');
+    echo '<div class="muted small" style="margin-top:8px">' . ($quota > 0 ? '已用 ' . e(gb_text($used)) . ' / ' . e(gb_text($quota)) . '（' . pct_text($pct) . '）' : '已用 ' . e(gb_text($used)) . '（不限量）');
     if ($nodeCount > 0) echo ' · ' . $nodeCount . ' 条节点' . ($regions ? ' · ' . e(implode(' / ', array_keys($regions))) : '');
     echo '</div>';
     echo '</div>';
@@ -807,13 +828,13 @@ elseif (preg_match('#^/order/([A-Za-z0-9]+)$#', $path, $m)) {
             echo '<span class="pill ' . $stCls . ' subpill">' . e($stTxt) . '</span></div>';
 
             echo '<div class="substats">';
-            echo '<div><span>已用流量</span><b>' . e(number_format($used, 2)) . '<em>GB</em></b></div>';
-            echo '<div><span>剩余流量</span><b>' . ($quota > 0 ? e(number_format($left, 2)) . '<em>GB</em>' : '不限量') . '</b></div>';
+            echo '<div><span>已用流量</span><b>' . gb_html($used) . '</b></div>';
+            echo '<div><span>剩余流量</span><b>' . ($quota > 0 ? gb_html($left) : '不限量') . '</b></div>';
             echo '<div><span>到期时间</span><b class="sm">' . e(expire_label($expireTs, (int)$o['days'])) . '</b></div>';
             echo '<div><span>剩余天数</span><b>' . (is_no_expire((int)$o['days']) ? '不限时' : ($daysLeft >= 0 ? $daysLeft . '<em>天</em>' : '—')) . '</b></div>';
             echo '</div>';
             echo '<div class="progress big"><i class="' . $bar . '" style="width:' . pct_width($pct) . '"></i></div>';
-            echo '<div class="muted small" style="margin-top:8px">' . ($quota > 0 ? '共 ' . e(number_format($quota, 0)) . ' GB，已用 ' . pct_text($pct) : '不限量，已用 ' . e(number_format($used, 2)) . ' GB') . ' · ' . $nodeCnt . ' 条节点'
+            echo '<div class="muted small" style="margin-top:8px">' . ($quota > 0 ? '共 ' . e(gb_text($quota)) . '，已用 ' . pct_text($pct) : '不限量，已用 ' . e(gb_text($used))) . ' · ' . $nodeCnt . ' 条节点'
                . ($regions ? ' · ' . e(implode(' / ', array_keys($regions))) : '') . '</div>';
 
             echo '<h3 style="margin-top:24px">扫码导入</h3>';
@@ -845,6 +866,10 @@ elseif (preg_match('#^/order/([A-Za-z0-9]+)$#', $path, $m)) {
 elseif ($path === '/query') {
     expire_stale_orders();
     $email = strtolower(trim((string)($_GET['email'] ?? '')));
+    if ($email !== '' && !is_admin() && !rate_hit('query:' . login_ip(), 30, 10)) {
+        flash('查询太频繁，请 10 分钟后再试', 'err');
+        $email = '';
+    }
     $rows = [];
     if ($email !== '') {
         $st = db()->prepare("SELECT * FROM orders WHERE LOWER(email)=? AND status<>'expired' ORDER BY id DESC LIMIT 50");
@@ -917,6 +942,7 @@ elseif ($path === '/admin/login') {
             set_setting('admin_user', $u);
             set_setting('admin_hash', password_hash($p, PASSWORD_DEFAULT));
             set_setting('admin_epoch', (string)time());
+            session_regenerate_id(true);
             $_SESSION['admin'] = $u;
             $_SESSION['admin_epoch'] = (string)setting('admin_epoch');
             flash('管理员创建成功', 'ok');
@@ -938,6 +964,7 @@ elseif ($path === '/admin/login') {
         $u = trim((string)($_POST['username'] ?? ''));
         $p = (string)($_POST['password'] ?? '');
         if ($u === setting('admin_user') && password_verify($p, setting('admin_hash'))) {
+            session_regenerate_id(true);
             login_record($ip, true);
             db()->prepare("DELETE FROM login_attempts WHERE ip=?")->execute([$ip]);
             $_SESSION['admin'] = $u;
@@ -985,9 +1012,14 @@ elseif ($path === '/admin') {
 
     $rows = [];
     $nowTs = time();
+    // 一次聚合拿到所有池的账号数，避免每个订阅一次 COUNT
+    $accCounts = [];
+    foreach (db()->query("SELECT sub_id, COUNT(*) c FROM sub_accounts GROUP BY sub_id") as $r) {
+        $accCounts[(int)$r['sub_id']] = (int)$r['c'];
+    }
     foreach ($subs as $sb) {
         $exp = strtotime((string)$sb['expire_at']) ?: 0;
-        $n = (int)db()->query("SELECT COUNT(*) FROM sub_accounts WHERE sub_id=" . (int)$sb['id'])->fetchColumn();
+        $n = $accCounts[(int)$sb['id']] ?? 0;
         $rows[] = [
             'kind' => 'pool', 'email' => (string)$sb['email'], 'label' => '全地区',
             'used' => (float)$sb['used_gb'], 'quota' => (float)$sb['quota_gb'],
@@ -1097,11 +1129,13 @@ elseif ($path === '/admin') {
 
         /* KPI */
         echo '<div class="kpis">';
+        $tvU  = explode(' ', gb_text($usedToday), 2);
+        $tvA  = explode(' ', gb_text($totalUsed), 2);
         $kpis = [
             ['用户总数', count(array_unique(array_column($rows, 'email'))), '人', ''],
             ['在线用户', $online, '人', $online ? 'ok' : ''],
-            ['今日流量', number_format($usedToday, 2), 'GB', ''],
-            ['累计流量', number_format($totalUsed, 2), 'GB', ''],
+            ['今日流量', $tvU[0], $tvU[1] ?? 'GB', ''],
+            ['累计流量', $tvA[0], $tvA[1] ?? 'GB', ''],
             ['今日收入', '¥' . number_format($revToday, 2), '', $revToday > 0 ? 'ok' : ''],
             ['累计收入', '¥' . number_format($revTotal, 2), '', ''],
         ];
@@ -1351,7 +1385,7 @@ elseif ($path === '/admin/users') {
     expire_stale_orders();
     if (isset($_GET['sync'])) {
         $r = pool_sync((int)$_GET['sync']);
-        flash('同步完成：已用 ' . number_format((float)($r['used'] ?? 0), 2) . ' GB / ' . number_format((float)($r['quota'] ?? 0), 2) . ' GB'
+        flash('同步完成：已用 ' . gb_text($r['used'] ?? 0) . ' / ' . gb_text($r['quota'] ?? 0)
             . (empty($r['errors']) ? '' : '；错误：' . implode(' | ', $r['errors'])));
         redirect('/admin/users');
     }
@@ -1456,7 +1490,7 @@ elseif ($path === '/admin/users') {
             if ($u['pool']) echo '<span class="pill t-all">全地区</span> ';
             if ($u['singles']) echo '<span class="pill t-single">单地区×' . count($u['singles']) . '</span>';
             echo '</td>';
-            echo '<td>' . e(number_format($u['used'], 2)) . ' / ' . e(number_format($u['quota'], 0)) . ' GB <span class="muted small">(' . pct_text($pct) . ')</span>';
+            echo '<td>' . e(gb_text($u['used'])) . ' / ' . ($u['quota'] > 0 ? e(gb_text($u['quota'])) . ' <span class="muted small">(' . pct_text($pct) . ')</span>' : '不限量');
             echo '<div class="progress"><i class="' . ($pct >= 95 ? 'bad' : ($pct >= 75 ? 'warn' : 'ok')) . '" style="width:' . pct_width($pct) . '"></i></div></td>';
             echo '<td class="small">' . e(expire_label(strtotime($u['expire']))) . ($fresh ? ' <span class="pill bad">已过期</span>' : '') . '</td>';
             echo '<td class="small">' . e(ago_text($u['seen'])) . '</td>';
@@ -1485,6 +1519,7 @@ elseif (preg_match('#^/admin/users/([^/]+)$#', $path, $m)) {
     if (!$pool && !$singles) { http_response_code(404); exit('用户不存在'); }
 
     $poolPlan = '';
+    $poolNodes = 0;
     if ($pool) {
         $st = db()->prepare("SELECT plan_name FROM orders WHERE sub_id=? ORDER BY id DESC LIMIT 1"); $st->execute([(int)$pool['id']]);
         $poolPlan = (string)($st->fetchColumn() ?: '');
@@ -1508,7 +1543,7 @@ elseif (preg_match('#^/admin/users/([^/]+)$#', $path, $m)) {
             echo '<div class="panel" style="margin:0 0 14px">';
             echo '<div class="paneltop"><h3>全地区共享 <span class="pill t-all">全地区</span></h3><span class="muted small">' . $poolNodes . ' 个节点</span></div>';
             echo '<div class="kv"><span>套餐</span><b>' . e($poolPlan !== '' ? $poolPlan : '全地区') . '</b></div>';
-            echo '<div class="kv"><span>流量</span><b>' . e(number_format((float)$pool['used_gb'], 2)) . ' / ' . e(number_format((float)$pool['quota_gb'], 1)) . ' GB（' . pct_text($pct) . '）</b></div>';
+            echo '<div class="kv"><span>流量</span><b>' . e(gb_text($pool['used_gb'])) . ' / ' . ((float)$pool['quota_gb'] > 0 ? e(gb_text($pool['quota_gb'])) : '不限量') . '（' . pct_text($pct) . '）</b></div>';
             echo '<div class="progress big"><i class="' . ($pct >= 95 ? 'bad' : ($pct >= 75 ? 'warn' : '')) . '" style="width:' . pct_width($pct) . '"></i></div>';
             echo '<div class="kv"><span>到期</span><b>' . e(expire_label(strtotime((string)$pool['expire_at']))) . '</b></div>';
             echo '<div class="kv"><span>状态</span><b>' . e((string)$pool['status']) . '</b></div>';
@@ -1524,7 +1559,7 @@ elseif (preg_match('#^/admin/users/([^/]+)$#', $path, $m)) {
             echo '<div class="panel" style="margin:0 0 14px">';
             echo '<div class="paneltop"><h3>单地区 <span class="pill t-single">单地区</span></h3><span class="muted small">' . e((string)($o['region'] ?: '未知地区')) . '</span></div>';
             echo '<div class="kv"><span>套餐</span><b>' . e((string)$o['plan_name']) . '</b></div>';
-            echo '<div class="kv"><span>流量</span><b>' . e(number_format((float)$o['used_gb'], 2)) . ' / ' . e(number_format((float)$o['traffic_gb'], 1)) . ' GB（' . pct_text($pct) . '）</b></div>';
+            echo '<div class="kv"><span>流量</span><b>' . e(gb_text($o['used_gb'])) . ' / ' . e(gb_text($o['traffic_gb'])) . '（' . pct_text($pct) . '）</b></div>';
             echo '<div class="progress big"><i class="' . ($pct >= 95 ? 'bad' : ($pct >= 75 ? 'warn' : '')) . '" style="width:' . pct_width($pct) . '"></i></div>';
             echo '<div class="kv"><span>到期</span><b>' . e(expire_label(strtotime($exp), (int)$o['days'])) . '</b></div>';
             echo '<div class="kv"><span>订单号</span><b class="small">' . e((string)$o['order_no']) . '</b></div>';
