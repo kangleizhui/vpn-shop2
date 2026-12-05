@@ -122,7 +122,7 @@ chmod -R 775 /www/wwwroot/shop.example.com/app</code></pre>
 <p>按向导填写：</p>
 <ol><li><b>数据库类型</b>：MySQL 或 SQLite</li><li><b>数据库地址</b>：<code>127.0.0.1</code>，端口 <code>3306</code></li><li><b>数据库名 / 用户名 / 密码</b>：第 4 步创建的</li><li><b>站点名称</b>：如「云商城」</li><li><b>管理员账号 / 密码</b>：密码至少 8 位，<b>记好</b></li></ol>
 <p>点「开始安装」。成功后会：</p>
-<ul><li>创建全部数据表</li><li>写入 3 个默认套餐（月付 / 季付 / 年付，可自己改）</li><li>生成根目录 <code>install.lock</code></li></ul>
+<ul><li>创建全部数据表</li><li>写入 6 个默认套餐（试用 / 包月 / 季度 / 包年 / 长期 / 100G 加油包），装好直接能卖，不用自己建</li><li>生成根目录 <code>install.lock</code></li></ul>
 <h3>⚠️ 安装完成后立刻做两件事</h3>
 <ol><li><b>删除 <code>public/install.php</code></b></li><li>确认根目录 <code>install.lock</code> 存在（没有就手动建一个空文件）</li></ol>
 <p>不删的话，任何人都能重新跑安装向导覆盖你的数据。</p>

@@ -97,6 +97,7 @@ function migrate_common_columns(PDO $pdo): void {
         ['orders', 'expire_at', "TEXT NOT NULL DEFAULT ''"],
         ['orders', 'panel_enable', 'INTEGER NOT NULL DEFAULT 1'],
         ['plans', 'kind', "TEXT NOT NULL DEFAULT 'normal'"],
+        ['plans', 'reset_mode', "TEXT NOT NULL DEFAULT 'no_reset'"],
     ];
     $added = [];
     foreach ($add as [$t, $c, $def]) {
@@ -193,11 +194,17 @@ function ago_text(string $ts): string {
 
 function seed_plans(PDO $pdo): void {
     if ((int)$pdo->query("SELECT COUNT(*) FROM plans")->fetchColumn() > 0) return;
-    $st = $pdo->prepare("INSERT INTO plans (name,days,traffic_gb,price,enabled,sort,badge,descr,scope) VALUES (?,?,?,?,1,?,?,?,'single')");
-    $st->execute(['月付套餐', 30, 100, 9.90, 1, '', '100GB / 30天 / 不限速']);
-    $st->execute(['季付套餐', 90, 350, 25.90, 2, '推荐', '350GB / 90天 / 不限速']);
-    $st->execute(['年付套餐', 365, 1500, 88.00, 3, '最划算', '1500GB / 365天 / 不限速']);
+    $st = $pdo->prepare("INSERT INTO plans (name,days,traffic_gb,price,enabled,sort,badge,descr,scope,kind,reset_mode)
+                         VALUES (?,?,?,?,1,?,?,?,?,?,?)");
+    // 开箱即用的默认套餐（和官方演示站一致），装好就能直接卖
+    $st->execute(['试用套餐', 1, 0.0488, 1.00, 1, '试用', '', 'all', 'normal', 'no_reset']);
+    $st->execute(['标准订阅（包月）', 30, 100, 9.90, 2, '推荐', '100GB 起 · 全地区节点 · 月付', 'all', 'normal', 'no_reset']);
+    $st->execute(['标准订阅（季度）', 90, 100, 28.80, 3, '实惠', '每个月100GB  · 全地区节点 · 季付', 'all', 'normal', 'monthly']);
+    $st->execute(['标准订阅（包年）', 365, 100, 88.80, 4, '聚划算', '每个月100GB  · 全地区节点 · 年付', 'all', 'normal', 'monthly']);
+    $st->execute(['长期套餐', NO_EXPIRE_DAYS, 300, 199.00, 5, '长期', '长期有效 · 每月 300GB 自动重置', 'all', 'normal', 'monthly']);
+    $st->execute(['100G 流量加油包', 0, 100, 5.00, 6, '加油包', '100GB · 只加流量，不延长到期', 'all', 'topup', 'no_reset']);
 }
+
 
 function init_schema_sqlite(PDO $pdo): void {
     $pdo->exec("CREATE TABLE IF NOT EXISTS settings (k TEXT PRIMARY KEY, v TEXT NOT NULL DEFAULT '')");
