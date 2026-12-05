@@ -228,6 +228,7 @@ function init_schema_sqlite(PDO $pdo): void {
     )");
     $pcols = array_column($pdo->query("PRAGMA table_info(plans)")->fetchAll(), 'name');
     if (!in_array('scope', $pcols, true)) $pdo->exec("ALTER TABLE plans ADD COLUMN scope TEXT NOT NULL DEFAULT 'single'");
+    if (!in_array('reset_mode', $pcols, true)) $pdo->exec("ALTER TABLE plans ADD COLUMN reset_mode TEXT NOT NULL DEFAULT 'no_reset'");
 
     $pdo->exec("CREATE TABLE IF NOT EXISTS orders (
         id INTEGER PRIMARY KEY AUTOINCREMENT,

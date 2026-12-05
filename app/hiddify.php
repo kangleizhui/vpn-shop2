@@ -156,14 +156,15 @@ class HiddifyPanel
         return $out;
     }
 
-    public function createUser(string $name, int $days, float $trafficGb, string $email = ''): array
+    public function createUser(string $name, int $days, float $trafficGb, string $email = '', string $mode = 'no_reset'): array
     {
         $this->login();
+        if (!in_array($mode, ['no_reset', 'monthly', 'weekly', 'daily'], true)) $mode = 'no_reset';
         $payload = [
             'name'         => $name,
             'package_days' => $days,
             'enable'       => true,
-            'mode'         => 'no_reset',
+            'mode'         => $mode,
             'start_date'   => date('Y-m-d'),
             'comment'      => $email !== '' ? ('shop:' . $email) : 'shop',
         ];

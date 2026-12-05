@@ -166,6 +166,7 @@ function plan_post_values(array $post): array {
         'enabled' => isset($post['enabled']) ? 1 : 0, 'sort' => (int)($post['sort'] ?? 0),
         'badge' => trim((string)($post['badge'] ?? '')), 'descr' => trim((string)($post['descr'] ?? '')),
         'scope' => (($post['scope'] ?? 'single') === 'all' ? 'all' : 'single'),
+        'reset_mode' => (in_array(($post['reset_mode'] ?? 'no_reset'), ['no_reset', 'monthly'], true) ? $post['reset_mode'] : 'no_reset'),
     ], $err];
 }
 function plan_form(array $src, string $action, string $err, string $title): void {
@@ -186,6 +187,7 @@ function plan_form(array $src, string $action, string $err, string $title): void
        . 'document.getElementById("planNoExpireWrap").style.display=t?"none":"";'
        . 'document.getElementById("planDaysWrap").style.display=t?"none":"";'
        . 'document.getElementById("planScopeWrap").style.display=t?"none":"";'
+       . 'var rw=document.getElementById("planResetWrap");if(rw)rw.style.display=t?"none":"";'
        . 'var d=document.getElementById("plandays");if(d){d.disabled=t;d.required=!t;}}</script>';
     echo '<label>套餐类型<select name="kind" id="plankind" data-nice onchange="planKindUI()"><option value="normal"' . ($kind === 'normal' ? ' selected' : '') . '>普通套餐（新开 / 续费）</option><option value="topup"' . ($kind === 'topup' ? ' selected' : '') . '>流量加量包（只加流量，不延长到期）</option></select></label>';
     echo '<div class="row2"><label>名称<input type="text" name="name" required value="' . $v('name') . '"></label><label>排序<input name="sort" type="number" value="' . $v('sort', '0') . '"></label></div>';
@@ -194,6 +196,7 @@ function plan_form(array $src, string $action, string $err, string $title): void
     echo '<label>流量单位<select name="traffic_unit" data-nice><option value="mb"' . ($unit === 'mb' ? ' selected' : '') . '>MB</option><option value="gb"' . ($unit === 'gb' ? ' selected' : '') . '>GB（1 GB = 1024 MB）</option><option value="tb"' . ($unit === 'tb' ? ' selected' : '') . '>TB（1 TB = 1024 GB）</option></select></label>';
     echo '<div class="row2"><label>价格<input name="price" type="number" step="0.01" value="' . $v('price', '9.90') . '" required></label><label>角标<input type="text" name="badge" placeholder="推荐" value="' . $v('badge') . '"></label></div>';
     echo '<label id="planScopeWrap"' . ($kind === 'topup' ? ' style="display:none"' : '') . '>节点范围<select name="scope" data-nice><option value="single"' . ($scope === 'single' ? ' selected' : '') . '>单地区（用户选择一个地区）</option><option value="all"' . ($scope === 'all' ? ' selected' : '') . '>全地区（包含所有服务器，一个订阅链接）</option></select></label>';
+    echo '<label id="planResetWrap"' . ($kind === 'topup' ? ' style="display:none"' : '') . '>流量重置<select name="reset_mode" data-nice><option value="no_reset"' . ((($src['reset_mode'] ?? 'no_reset') === 'no_reset') ? ' selected' : '') . '>不重置（买多少用多少）</option><option value="monthly"' . ((($src['reset_mode'] ?? '') === 'monthly') ? ' selected' : '') . '>每月重置（每 30 天流量归零，配额不变）</option></select></label>';
     echo '<label>描述<input type="text" name="descr" placeholder="100GB / 30天，纯流量填 100GB / 不限时" value="' . $v('descr') . '"></label>';
     echo '<label class="row"><input type="checkbox" name="enabled" value="1"' . ($on ? ' checked' : '') . '> 立即上架</label>';
     echo '<div class="actions"><button class="btn">保存套餐</button><a class="btn ghost" href="/admin/plans">取消</a></div>';
@@ -241,7 +244,7 @@ if ($path === '/') {
                    : ($isTop ? '+' . gb_text($p['traffic_gb']) . ' · 不延长到期'
                              : ((int)$p['days'] > 0 ? $p['days'] . ' 天 · ' : '不限时 · ') . gb_text($p['traffic_gb']));
             echo '<p class="descr">' . e($pDesc) . '</p>';
-            echo '<a class="btn" href="/buy?plan=' . (int)$p['id'] . '">立即购买</a>';
+            echo '<a class="btn" href="/buy?plan=' . (int)$p['id'] . '">' . ($isTop ? '立即加量' : '立即购买') . '</a>';
             echo '</div>';
         }
         echo '</section>';
@@ -311,7 +314,13 @@ elseif ($path === '/buy') {
             echo '</div>';
         }
 
-        echo '<label>邮箱（用于接收订阅，务必填写正确）<input type="email" name="email" required placeholder="you@example.com"></label>';
+        if ($tEmail !== '') {
+            echo '<div class="alert ok">正在为 <b>' . e($tEmail) . '</b> 下单，邮箱已锁定。</div>';
+            echo '<input type="hidden" name="email" value="' . e($tEmail) . '">';
+            echo '<label>邮箱<input type="email" value="' . e($tEmail) . '" readonly></label>';
+        } else {
+            echo '<label>邮箱（用于接收订阅，务必填写正确）<input type="email" name="email" required placeholder="you@example.com"></label>';
+        }
         echo '<label>联系方式（选填，QQ/微信）<input type="text" name="contact" placeholder="方便售后联系"></label>';
         echo '<button class="btn wide" type="submit">提交订单</button>';
         echo '</form></div>';
@@ -713,11 +722,28 @@ elseif (preg_match('#^/s/([a-f0-9]{16,64})$#', $path, $m)) {
     echo '<p class="muted small">客户端里选择「订阅 / Subscription」→ 粘贴链接 → 更新即可。流量与到期时间会自动显示。</p>';
     echo '</div>';
 
+    $normalPlans = db()->query("SELECT * FROM plans WHERE enabled=1 AND kind<>'topup' ORDER BY sort,id")->fetchAll();
+    if ($normalPlans) {
+        echo '<div class="panel"><h3>购买 / 续费套餐</h3><p class="muted small">续费会叠加到该邮箱的订阅上，不会新建账号</p>';
+        foreach ($normalPlans as $np) {
+            $same = trim((string)$np['name']) === trim((string)$planName);
+            echo '<a class="btn wide" style="margin-top:8px" href="/buy?plan=' . (int)$np['id'] . '&sub=' . e($token) . '">'
+               . ($same ? '续费' : '购买') . ' · ' . e($np['name'])
+               . ' · ' . e(gb_text((float)$np['traffic_gb'])) . ' · ¥' . e(money((float)$np['price'])) . '</a>';
+        }
+        echo '</div>';
+    }
+
     $tps = topup_plans();
-    if ($tps && $quota > 0 && ($expireTs <= 0 || $expireTs > time())) {
-        echo '<div class="panel"><h3>流量加量包</h3><p class="muted small">只增加流量，到期时间不变</p>';
-        foreach ($tps as $tp) {
-            echo '<a class="btn wide" style="margin-top:8px" href="/buy?plan=' . (int)$tp['id'] . '&sub=' . e($token) . '">+' . e(gb_text((float)$tp['traffic_gb'])) . ' · ¥' . e(money((float)$tp['price'])) . '</a>';
+    if ($tps && $quota > 0) {
+        echo '<div class="panel"><h3>流量加量包</h3>';
+        if ($expireTs > 0 && $expireTs <= time()) {
+            echo '<div class="alert warn">当前订阅已到期，续费后才能购买加量包。</div>';
+        } else {
+            echo '<p class="muted small">只增加流量，到期时间不变</p>';
+            foreach ($tps as $tp) {
+                echo '<a class="btn wide" style="margin-top:8px" href="/buy?plan=' . (int)$tp['id'] . '&sub=' . e($token) . '">+' . e(gb_text((float)$tp['traffic_gb'])) . ' · ¥' . e(money((float)$tp['price'])) . '</a>';
+            }
         }
         echo '</div>';
     }
@@ -838,6 +864,8 @@ elseif (preg_match('#^/order/([A-Za-z0-9]+)$#', $path, $m)) {
             echo '<div class="muted small" style="margin-top:8px">' . ($quota > 0 ? '共 ' . e(gb_text($quota)) . '，已用 ' . pct_text($pct) : '不限量，已用 ' . e(gb_text($used))) . ' · ' . $nodeCnt . ' 条节点'
                . ($regions ? ' · ' . e(implode(' / ', array_keys($regions))) : '') . '</div>';
 
+            $sTok = trim((string)($o['sub_token'] ?? ''));
+            if ($sTok !== '') echo '<div class="actions" style="margin:18px 0 0"><a class="btn" href="/s/' . e($sTok) . '">订阅详情页</a><a class="btn ghost" href="/query">我的订阅</a></div>';
             echo '<h3 style="margin-top:24px">扫码导入</h3>';
             echo '<div class="qrbox qrcenter"><div id="qr"></div></div>';
             echo '<div class="copybox"><input id="suburl" readonly value="' . e($rawUrl) . '">';
@@ -911,6 +939,7 @@ elseif ($path === '/query') {
                 echo '<div style="display:flex;gap:6px;flex-wrap:wrap">';
                 if ($st === 'pending') echo '<a class="btn sm" href="/pay/' . e($r['order_no']) . '">去支付</a>';
                 echo '<a class="btn sm' . ($st === 'pending' ? ' ghost' : '') . '" href="/order/' . e($r['order_no']) . '">查看</a>';
+                if ($st === 'provisioned' && trim((string)($r['sub_token'] ?? '')) !== '') echo '<a class="btn sm" href="/s/' . e((string)$r['sub_token']) . '">订阅页</a>';
                 if (is_admin() && $st === 'provisioned') {
                     $eh = (int)($r['sub_id'] ?? 0) > 0 ? '/admin/subs/' . (int)$r['sub_id'] . '/edit' : '/admin/orders/' . e((string)$r['order_no']) . '/edit';
                     echo '<a class="btn sm ghost" href="' . $eh . '">编辑</a>';
@@ -2162,9 +2191,9 @@ elseif ($path === '/admin/plans/new') {
         csrf_check();
         [$vals, $err] = plan_post_values($_POST);
         if ($err === '') {
-            $st = db()->prepare("INSERT INTO plans (name,days,traffic_gb,price,enabled,sort,badge,descr,scope,kind) VALUES (?,?,?,?,?,?,?,?,?,?)");
+            $st = db()->prepare("INSERT INTO plans (name,days,traffic_gb,price,enabled,sort,badge,descr,scope,kind,reset_mode) VALUES (?,?,?,?,?,?,?,?,?,?,?)");
             $st->execute([$vals['name'], $vals['days'], $vals['traffic_gb'], $vals['price'], $vals['enabled'], $vals['sort'],
-                          $vals['badge'], $vals['descr'], $vals['scope'], $vals['kind']]);
+                          $vals['badge'], $vals['descr'], $vals['scope'], $vals['kind'], $vals['reset_mode']]);
             flash('套餐已添加：' . $vals['name']);
             redirect('/admin/plans');
         }
@@ -2185,9 +2214,9 @@ elseif (preg_match('#^/admin/plans/(\d+)/edit$#', $path, $m)) {
         csrf_check();
         [$vals, $err] = plan_post_values($_POST);
         if ($err === '') {
-            $st = db()->prepare("UPDATE plans SET name=?,days=?,traffic_gb=?,price=?,enabled=?,sort=?,badge=?,descr=?,scope=?,kind=? WHERE id=?");
+            $st = db()->prepare("UPDATE plans SET name=?,days=?,traffic_gb=?,price=?,enabled=?,sort=?,badge=?,descr=?,scope=?,kind=?,reset_mode=? WHERE id=?");
             $st->execute([$vals['name'], $vals['days'], $vals['traffic_gb'], $vals['price'], $vals['enabled'], $vals['sort'],
-                          $vals['badge'], $vals['descr'], $vals['scope'], $vals['kind'], $id]);
+                          $vals['badge'], $vals['descr'], $vals['scope'], $vals['kind'], $vals['reset_mode'], $id]);
             flash('套餐已保存：' . $vals['name']);
             redirect('/admin/plans');
         }

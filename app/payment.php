@@ -218,6 +218,14 @@ function provision_topup(array $o): array {
     return ['ok' => true, 'msg' => '已加 ' . gb_text($gb) . ' 到原订阅，到期时间不变'];
 }
 
+/** 套餐的流量重置周期：no_reset / monthly */
+function plan_reset_mode(int $planId): string {
+    $st = db()->prepare("SELECT reset_mode FROM plans WHERE id=?");
+    $st->execute([$planId]);
+    $m = (string)$st->fetchColumn();
+    return in_array($m, ['no_reset', 'monthly', 'weekly', 'daily'], true) ? $m : 'no_reset';
+}
+
 function plan_scope(int $planId): string {
     $st = db()->prepare("SELECT scope FROM plans WHERE id=?"); $st->execute([$planId]);
     $v = $st->fetchColumn();
@@ -299,6 +307,8 @@ function provision_on_server(array $o, array $srv): array {
                 // 原账号不限时（纯流量），续费后仍保持不限时
                 if ($oldDays >= NO_EXPIRE_DAYS) $newDays = max($newDays, NO_EXPIRE_DAYS);
                 $patch = ['package_days' => $newDays, 'start_date' => date('Y-m-d'), 'enable' => true];
+                $mode = plan_reset_mode((int)$o['plan_id']);
+                if ($mode !== 'no_reset' && (string)($u['mode'] ?? 'no_reset') !== $mode) $patch['mode'] = $mode;
                 // 原账号不限量（0）就保持不限量，不能被一次续费改成限量
                 if ($oldLimit > 0) $patch['usage_limit_GB'] = $oldLimit + (float)$o['traffic_gb'];
                 $panel->updateUser((string)$prev['uuid'], $patch);
@@ -310,7 +320,7 @@ function provision_on_server(array $o, array $srv): array {
     }
 
     $name = 'u' . substr(preg_replace('/[^a-zA-Z0-9]/', '', (string)$o['email']), 0, 10) . '-' . substr((string)$o['order_no'], -4);
-    $u = $panel->createUser($name, (int)$o['days'], (float)$o['traffic_gb'], (string)$o['email']);
+    $u = $panel->createUser($name, (int)$o['days'], (float)$o['traffic_gb'], (string)$o['email'], plan_reset_mode((int)$o['plan_id']));
     return ['uuid' => (string)$u['uuid'], 'sub_url' => $panel->subUrl((string)$u['uuid']), 'action' => 'new'];
 }
 
@@ -352,6 +362,7 @@ function provision_order(int $orderId): array {
 /** 全地区套餐：一个共享流量池，按邮箱聚合，所有服务器账号共用一个总流量 */
 function provision_pool(array $o): array {
     $orderId = (int)$o['id'];
+    $resetMode = plan_reset_mode((int)$o['plan_id']);
     $servers = all_servers(true);
     if (!$servers) return ['ok' => false, 'msg' => '没有可用的服务器'];
 
@@ -383,12 +394,14 @@ function provision_pool(array $o): array {
                 try {
                     $u = $panel->getUser((string)$acc['uuid']);
                     if (!empty($u['uuid']) && empty($u['deleted'])) {
-                        $panel->updateUser((string)$acc['uuid'], [
+                        $upd = [
                             'usage_limit_GB' => round($allowance, 2),
                             'package_days'   => $remainDays,
                             'start_date'     => date('Y-m-d'),
                             'enable'         => true,
-                        ]);
+                        ];
+                        if ($resetMode !== 'no_reset' && (string)($u['mode'] ?? 'no_reset') !== $resetMode) $upd['mode'] = $resetMode;
+                        $panel->updateUser((string)$acc['uuid'], $upd);
                         $subUrl = $panel->subUrl((string)$acc['uuid']);
                         db()->prepare("UPDATE sub_accounts SET sub_url=?, region=?, last_sync=? WHERE id=?")
                             ->execute([$subUrl, server_region($srv), now(), (int)$acc['id']]);
@@ -400,8 +413,36 @@ function provision_pool(array $o): array {
                 }
             }
 
+            // 同邮箱在这台服务器已有账号（例如之前买过单地区套餐）：直接接管，不再新建面板用户
+            $prevAcc = find_prev_account((string)$o['email'], (int)$srv['id']);
+            if ($prevAcc && (string)$prevAcc['uuid'] !== '') {
+                try {
+                    $pu = $panel->getUser((string)$prevAcc['uuid']);
+                    if (!empty($pu['uuid']) && empty($pu['deleted'])) {
+                        $upd = [
+                            'usage_limit_GB' => $quota > 0 ? round($allowance, 2) : 0.0,
+                            'package_days'   => $remainDays,
+                            'start_date'     => date('Y-m-d'),
+                            'enable'         => true,
+                        ];
+                        if ($resetMode !== 'no_reset' && (string)($pu['mode'] ?? 'no_reset') !== $resetMode) $upd['mode'] = $resetMode;
+                        $panel->updateUser((string)$prevAcc['uuid'], $upd);
+                        $adoptUrl = $panel->subUrl((string)$prevAcc['uuid']);
+                        db()->prepare("INSERT INTO sub_accounts (sub_id,server_id,uuid,sub_url,region,last_sync) VALUES (?,?,?,?,?,?)")
+                            ->execute([(int)$sub['id'], (int)$srv['id'], (string)$prevAcc['uuid'], $adoptUrl, server_region($srv), now()]);
+                        $done[] = ['region' => server_region($srv), 'uuid' => (string)$prevAcc['uuid'], 'sub_url' => $adoptUrl, 'action' => 'adopt'];
+                        db()->prepare("UPDATE servers SET last_status='ok', last_check=?, last_error='' WHERE id=?")
+                            ->execute([now(), (int)$srv['id']]);
+                        slog('info', "pool {$sub['token']} adopted existing user on server#{$srv['id']}");
+                        continue;
+                    }
+                } catch (Throwable $e) {
+                    slog('warn', 'pool adopt failed, create new: ' . $e->getMessage());
+                }
+            }
+
             $name = 'p' . substr(preg_replace('/[^a-zA-Z0-9]/', '', (string)$o['email']), 0, 10) . '-' . substr((string)$sub['token'], 0, 4);
-            $u = $panel->createUser($name, $remainDays, $quota > 0 ? round($allowance, 2) : 0.0, (string)$o['email']);
+            $u = $panel->createUser($name, $remainDays, $quota > 0 ? round($allowance, 2) : 0.0, (string)$o['email'], $resetMode);
             $uuid = (string)$u['uuid'];
             $subUrl = $panel->subUrl($uuid);
 
