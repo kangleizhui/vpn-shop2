@@ -1121,13 +1121,13 @@ elseif ($path === '/admin') {
     $abnormal   = count(array_filter($rows, fn($r) => in_array($r['status'], ['exhausted', 'expired'], true)));
     $usageRate  = $totalQuota > 0 ? $totalUsed / $totalQuota * 100 : 0;
 
-    // 在线（2 分钟内活动过）：直接读面板实时值，按邮箱去重
+    // 在线（1 分钟内活动过）：直接读面板实时值，按邮箱去重
     $online = 0;
     try {
         $liveMap  = panel_live_map();
         $seenMail = [];
         if ($liveMap) {
-            $cutTs = $nowTs - 120;
+            $cutTs = $nowTs - 60;
             foreach (db()->query("SELECT s.email AS email, a.uuid AS uuid FROM sub_accounts a JOIN subs s ON s.id=a.sub_id") as $r) {
                 $v = (string)($liveMap[strtolower((string)$r['uuid'])] ?? '');
                 if ($v !== '' && (int)strtotime($v) >= $cutTs) $seenMail[strtolower(trim((string)$r['email']))] = 1;
@@ -1465,7 +1465,7 @@ elseif ($path === '/admin/users/live') {
         $k = strtolower(trim((string)$r['email']));
         if ($k !== '') $map[$k][] = strtolower((string)$r['uuid']);
     }
-    $cut = time() - 120;
+    $cut = time() - 60;
     $out = [];
     foreach ($map as $email => $uuids) {
         $best = ''; $bestTs = 0;
@@ -1603,7 +1603,7 @@ elseif ($path === '/admin/users') {
         echo '</form>';
         echo '<p class="muted small">共 ' . count($users) . ' 位用户。</p>';
         if (!$users) { echo '<div class="panel"><p class="muted">没有符合条件的用户。带筛选条件时点「重置」看全部。</p></div>'; return; }
-        $onlineSince = time() - 120;
+        $onlineSince = time() - 60;
         echo '<table><tr><th>用户</th><th>状态</th><th>类型</th><th>已用 / 总量</th><th>到期</th><th>最近使用</th><th>操作</th></tr>';
         foreach ($users as $u) {
             $pct = $u['quota'] > 0 ? $u['used'] / $u['quota'] * 100 : 0;
