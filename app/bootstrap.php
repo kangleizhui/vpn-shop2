@@ -201,7 +201,7 @@ function seed_plans(PDO $pdo): void {
     $st->execute(['标准订阅（包月）', 30, 100, 9.90, 2, '推荐', '100GB 起 · 全地区节点 · 月付', 'all', 'normal', 'no_reset']);
     $st->execute(['标准订阅（季度）', 90, 100, 28.80, 3, '实惠', '每个月100GB  · 全地区节点 · 季付', 'all', 'normal', 'monthly']);
     $st->execute(['标准订阅（包年）', 365, 100, 88.80, 4, '聚划算', '每个月100GB  · 全地区节点 · 年付', 'all', 'normal', 'monthly']);
-    $st->execute(['长期套餐', NO_EXPIRE_DAYS, 300, 199.00, 5, '长期', '长期有效 · 每月 300GB 自动重置', 'all', 'normal', 'monthly']);
+    $st->execute(['长期套餐', NO_EXPIRE_DAYS, 300, 299.00, 5, '长期', '每个月300GB  · 全地区节点 · 长期', 'all', 'normal', 'monthly']);
     $st->execute(['100G 流量加油包', 0, 100, 5.00, 6, '加油包', '100GB · 只加流量，不延长到期', 'all', 'topup', 'no_reset']);
 }
 
