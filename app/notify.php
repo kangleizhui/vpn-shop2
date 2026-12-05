@@ -35,13 +35,13 @@ function notify_run(bool $dry = false): array {
                 'title' => '你的订阅将在 ' . max(0, $days) . ' 天后到期',
                 'intro' => '为了避免突然断网，建议现在续费。续费后有效期与流量会自动叠加。',
                 'rows' => ['到期时间' => $s['expire_at'], '剩余' => max(0, $days) . ' 天',
-                           '已用 / 总量' => number_format($used, 2) . ' / ' . number_format($quota, 0) . ' GB']];
+                           '已用 / 总量' => gb_text($used) . ' / ' . ($quota > 0 ? gb_text($quota) : '不限量')]];
         } elseif ($exp > 0 && $days < 0) {
             $jobs[] = ['type' => 'exp0', 'ref' => $base . ':dead', 'email' => $s['email'], 'token' => $token,
                 'title' => '你的订阅已到期',
                 'intro' => '节点已暂停使用。续费后会自动恢复，原有用量记录保留。',
                 'rows' => ['到期时间' => $s['expire_at'], '状态' => '已到期',
-                           '已用 / 总量' => number_format($used, 2) . ' / ' . number_format($quota, 0) . ' GB']];
+                           '已用 / 总量' => gb_text($used) . ' / ' . ($quota > 0 ? gb_text($quota) : '不限量')]];
         }
 
         if ($quota > 0 && $days >= 0) {
@@ -49,15 +49,15 @@ function notify_run(bool $dry = false): array {
                 $jobs[] = ['type' => 'use95', 'ref' => $base . ':' . $quota, 'email' => $s['email'], 'token' => $token,
                     'title' => '流量即将用尽（已用 ' . round($pct) . '%）',
                     'intro' => '当前流量已使用 ' . round($pct) . '%，用尽后节点会自动停用。建议提前续费。',
-                    'rows' => ['已用 / 总量' => number_format($used, 2) . ' / ' . number_format($quota, 0) . ' GB',
-                               '剩余流量' => number_format(max(0, $quota - $used), 2) . ' GB',
+                    'rows' => ['已用 / 总量' => gb_text($used) . ' / ' . ($quota > 0 ? gb_text($quota) : '不限量'),
+                               '剩余流量' => gb_text(max(0, $quota - $used)),
                                '到期时间' => $s['expire_at']]];
             } elseif ($pct >= 80) {
                 $jobs[] = ['type' => 'use80', 'ref' => $base . ':' . $quota, 'email' => $s['email'], 'token' => $token,
                     'title' => '流量已使用 ' . round($pct) . '%',
                     'intro' => '提醒一下，你的流量即将过半程以后，注意剩余额度。',
-                    'rows' => ['已用 / 总量' => number_format($used, 2) . ' / ' . number_format($quota, 0) . ' GB',
-                               '剩余流量' => number_format(max(0, $quota - $used), 2) . ' GB',
+                    'rows' => ['已用 / 总量' => gb_text($used) . ' / ' . ($quota > 0 ? gb_text($quota) : '不限量'),
+                               '剩余流量' => gb_text(max(0, $quota - $used)),
                                '到期时间' => $s['expire_at']]];
             }
         }
@@ -78,7 +78,7 @@ function notify_run(bool $dry = false): array {
         $base  = 'ord:' . $o['id'] . ':' . $o['paid_at'] . ':' . $o['days'] . ':' . $o['traffic_gb'];
         $token = (string)($o['sub_token'] ?? '');
         $rows  = ['套餐' => $o['plan_name'], '到期时间' => date('Y-m-d H:i:s', $exp),
-                  '已用 / 总量' => number_format($used, 2) . ' / ' . number_format($quota, 0) . ' GB'];
+                  '已用 / 总量' => gb_text($used) . ' / ' . ($quota > 0 ? gb_text($quota) : '不限量')];
 
         if ($days >= 0 && $days <= 3) {
             $jobs[] = ['type' => 'exp3', 'ref' => $base, 'email' => $o['email'], 'token' => $token,

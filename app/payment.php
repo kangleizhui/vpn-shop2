@@ -181,7 +181,7 @@ function provision_topup(array $o): array {
                        note='topup', sub_id=?, sub_token=?, sub_url=? WHERE id=?")
             ->execute([now(), (int)$sub['id'], (string)$sub['token'], site_url() . '/sub/' . $sub['token'], $orderId]);
         slog('info', "order {$o['order_no']} topup pool sub#{$sub['id']} +{$gb}GB");
-        return ['ok' => true, 'msg' => '已加 ' . number_format($gb, 2) . ' GB 到共享池，到期时间不变'];
+        return ['ok' => true, 'msg' => '已加 ' . gb_text($gb) . ' 到共享池，到期时间不变'];
     }
 
     // 2) 单地区：指定订单优先，否则取最近一个已开通订单
@@ -215,7 +215,7 @@ function provision_topup(array $o): array {
                    note='topup', uuid=?, sub_url=?, sub_token=? WHERE id=?")
         ->execute([now(), (string)$prev['uuid'], (string)$prev['sub_url'], (string)$prev['sub_token'], $orderId]);
     slog('info', "order {$o['order_no']} topup single order#{$prev['id']} +{$gb}GB");
-    return ['ok' => true, 'msg' => '已加 ' . number_format($gb, 2) . ' GB 到原订阅，到期时间不变'];
+    return ['ok' => true, 'msg' => '已加 ' . gb_text($gb) . ' 到原订阅，到期时间不变'];
 }
 
 function plan_scope(int $planId): string {

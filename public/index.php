@@ -1147,9 +1147,9 @@ elseif ($path === '/admin') {
         /* 流量池 */
         echo '<div class="panel dashpanel"><div class="paneltop"><h3>流量池</h3><span class="muted small">' . pct_text($usageRate) . ' 已用</span></div>';
         echo '<div class="progress big"><i class="' . ($usageRate >= 90 ? 'bad' : ($usageRate >= 75 ? 'warn' : '')) . '" style="width:' . pct_width($usageRate) . '"></i></div>';
-        echo '<div class="poolrow"><div><span>总配额</span><b>' . number_format($totalQuota, 0) . ' GB</b></div>';
-        echo '<div><span>已用</span><b>' . number_format($totalUsed, 2) . ' GB</b></div>';
-        echo '<div><span>剩余</span><b>' . number_format(max(0, $totalQuota - $totalUsed), 0) . ' GB</b></div>';
+        echo '<div class="poolrow"><div><span>总配额</span><b>' . gb_text($totalQuota) . '</b></div>';
+        echo '<div><span>已用</span><b>' . gb_text($totalUsed) . '</b></div>';
+        echo '<div><span>剩余</span><b>' . gb_text(max(0, $totalQuota - $totalUsed)) . '</b></div>';
         echo '<div><span>7 天内到期</span><b class="' . ($expiring ? 'warn' : '') . '">' . $expiring . ' 人</b></div>';
         echo '<div><span>异常/停用</span><b class="' . ($abnormal ? 'bad' : '') . '">' . $abnormal . ' 人</b></div></div></div>';
 
@@ -1159,7 +1159,7 @@ elseif ($path === '/admin') {
         foreach ($chart as $c) {
             $h = $c['v'] > 0 ? max(3, round($c['v'] / $chartMax * 100)) : 0;
             $isToday = $c['d'] === $today;
-            echo '<div class="cbar' . ($isToday ? ' today' : '') . '" title="' . e($c['d']) . '：' . number_format($c['v'], 2) . ' GB">';
+            echo '<div class="cbar' . ($isToday ? ' today' : '') . '" title="' . e($c['d']) . '：' . gb_text($c['v']) . '">';
             if ($c['v'] > 0) {
                 $lbl = rtrim(rtrim(number_format($c['v'], 2, '.', ''), '0'), '.');
                 echo '<em style="bottom:calc(' . $h . '% + 3px)">' . e($lbl) . '</em>';
@@ -1206,7 +1206,7 @@ elseif ($path === '/admin') {
             [$stTxt, $stCls] = $stMap[$r['status']] ?? [$r['status'], ''];
             echo '<tr><td><b>' . e($r['email']) . '</b></td>';
             echo '<td><span class="pill">' . e($r['label']) . '</span></td>';
-            echo '<td><div class="mrow"><span>' . e(number_format($r['used'], 2)) . ' / ' . e(number_format($r['quota'], 0)) . ' GB</span><span class="muted small">' . pct_text($pct) . '</span></div>';
+            echo '<td><div class="mrow"><span>' . e(gb_text($r['used'])) . ' / ' . ($r['quota'] > 0 ? e(gb_text($r['quota'])) : '不限量') . '</span><span class="muted small">' . pct_text($pct) . '</span></div>';
             echo '<div class="progress"><i class="' . $barCls . '" style="width:' . pct_width($pct) . '"></i></div></td>';
             echo '<td class="small">' . e($expTxt) . '</td>';
             echo '<td class="small ' . $leftCls . '">' . e($leftTxt) . '</td>';
@@ -1646,7 +1646,7 @@ elseif (preg_match('#^/admin/subs/(\d+)/edit$#', $path, $m)) {
             echo '<div class="muted small" style="margin-top:18px">面板账号（' . count($accs) . ' 台）</div>';
             echo '<table><tr><th>地区</th><th>UUID</th><th>已用</th></tr>';
             foreach ($accs as $a) {
-                echo '<tr><td>' . e((string)$a['region']) . '</td><td class="mono small">' . e((string)$a['uuid']) . '</td><td>' . e(number_format((float)$a['usage_gb'], 2)) . ' GB</td></tr>';
+                echo '<tr><td>' . e((string)$a['region']) . '</td><td class="mono small">' . e((string)$a['uuid']) . '</td><td>' . e(gb_text($a['usage_gb'])) . '</td></tr>';
             }
             echo '</table>';
         }
@@ -2135,7 +2135,7 @@ elseif ($path === '/admin/plans') {
         echo '<h2 style="margin:0">套餐管理</h2>';
         echo '<a class="btn" href="/admin/plans/new">新增套餐</a></div>';
         if (!$plans) { echo '<div class="panel"><p class="muted">还没有套餐，点右上角「新增套餐」。</p></div>'; return; }
-        echo '<table><tr><th>ID</th><th>名称</th><th>范围</th><th>天数</th><th>流量GB</th><th>价格</th><th>状态</th><th></th></tr>';
+        echo '<table><tr><th>ID</th><th>名称</th><th>范围</th><th>天数</th><th>流量</th><th>价格</th><th>状态</th><th></th></tr>';
         foreach ($plans as $p) {
             $isTop = (($p['kind'] ?? 'normal') === 'topup');
             $sc = $isTop ? '<span class="tag">加量包</span>'
@@ -2250,7 +2250,7 @@ elseif (preg_match('#^/admin/orders/([A-Za-z0-9]+)/edit$#', $path, $m)) {
             echo '<div class="muted small" style="margin-top:18px">面板账号</div>';
             echo '<table><tr><th>地区</th><th>UUID</th><th>已用</th></tr>';
             foreach ($accs as $a) {
-                echo '<tr><td>' . e((string)$a['region']) . '</td><td class="mono small">' . e((string)$a['uuid']) . '</td><td>' . e(number_format((float)$a['usage_gb'], 2)) . ' GB</td></tr>';
+                echo '<tr><td>' . e((string)$a['region']) . '</td><td class="mono small">' . e((string)$a['uuid']) . '</td><td>' . e(gb_text($a['usage_gb'])) . '</td></tr>';
             }
             echo '</table>';
         }
