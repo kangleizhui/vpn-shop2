@@ -87,15 +87,15 @@ function nav(): void {
     $adminPage = is_admin() && str_starts_with($reqPath, '/admin');
 
     echo '<header class="nav"><div class="wrap">';
-    echo '<button class="menubtn" id="menubtn" aria-label="菜单" aria-expanded="false"><i></i><i></i><i></i></button>';
     echo '<a class="brand" href="/"><span class="logo">⚡</span>' . e($site) . '</a>';
     if ($adminPage) {
         echo '<nav><a href="/">返回首页</a></nav>';
     } elseif ($reqPath === '/query') {
-        echo '<nav><a href="/">套餐</a></nav>';
+        echo '<nav><a href="/#plans">购买套餐</a></nav>';
     } else {
         echo '<nav><a href="/query">我的订阅</a></nav>';
     }
+    echo '<button class="menubtn" id="menubtn" aria-label="菜单" aria-expanded="false"><i></i><i></i><i></i></button>';
     echo '</div></header>';
 
     if ($adminPage) {
