@@ -228,6 +228,42 @@ function sync_single_orders(int $limit = 300): array {
 }
 
 
+/** 面板实时在线：uuid => 本地时间字符串；10 秒缓存，失败返回已有数据 */
+function panel_live_map(bool $useCache = true): array
+{
+    static $mem = null;
+    $now = time();
+    $ck  = DATA_DIR . '/live_online.json';
+    if ($useCache) {
+        if ($mem !== null && (int)$mem['t'] > $now - 10) return $mem['m'];
+        if (is_file($ck)) {
+            $j = json_decode((string)@file_get_contents($ck), true);
+            if (is_array($j) && (int)($j['t'] ?? 0) > $now - 10) {
+                $mem = ['t' => (int)$j['t'], 'm' => (array)($j['m'] ?? [])];
+                return $mem['m'];
+            }
+        }
+    }
+    $map = [];
+    foreach (all_servers(true) as $srv) {
+        try {
+            $panel = HiddifyPanel::forServer($srv);
+            foreach ($panel->listUsers(500) as $u) {
+                $uuid = strtolower((string)($u['uuid'] ?? ''));
+                if ($uuid === '') continue;
+                $map[$uuid] = panel_time((string)($u['last_online'] ?? ''), (int)$srv['id']);
+            }
+        } catch (Throwable $e) {
+            slog('warn', 'live_online: ' . $e->getMessage());
+        }
+    }
+    if ($map) {
+        $mem = ['t' => $now, 'm' => $map];
+        @file_put_contents($ck, json_encode(['t' => $now, 'm' => $map], JSON_UNESCAPED_UNICODE));
+    }
+    return $map;
+}
+
 /** 记录当日累计用量快照（用于趋势图）；同一天只升不降 */
 function stats_snapshot(): void {
     $used = (float)db()->query("SELECT COALESCE(SUM(used_gb),0) FROM subs")->fetchColumn()

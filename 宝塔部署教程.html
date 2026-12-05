@@ -134,8 +134,8 @@ chmod -R 775 /www/wwwroot/shop.example.com/app</code></pre>
 <hr>
 <h2>七、计划任务（关键）</h2>
 <p>宝塔 → <b>计划任务</b> → 添加任务，<b>三条都要加</b>。</p>
-<h3>7.1 用量同步（每 5 分钟）</h3>
-<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody><tr><td>任务类型</td><td>Shell 脚本</td></tr><tr><td>任务名称</td><td>订阅用量同步</td></tr><tr><td>执行周期</td><td>N 分钟 → 5 分钟</td></tr></tbody></table>
+<h3>7.1 用量同步（每 1 分钟）</h3>
+<table><thead><tr><th>项</th><th>值</th></tr></thead><tbody><tr><td>任务类型</td><td>Shell 脚本</td></tr><tr><td>任务名称</td><td>订阅用量同步</td></tr><tr><td>执行周期</td><td>N 分钟 → 1 分钟</td></tr></tbody></table>
 <p>脚本内容：</p>
 <pre><code>runuser -u www -- /www/server/php/83/bin/php /www/wwwroot/shop.example.com/bin/sync_usage.php &gt;&gt; /www/wwwlogs/vpn-shop-sync.log 2&gt;&amp;1</code></pre>
 <h3>7.2 到期 / 流量提醒（每 30 分钟）</h3>
@@ -191,7 +191,7 @@ chmod -R 775 /www/wwwroot/shop.example.com/app</code></pre>
 <p class="chk">☐ 首页能打开，套餐显示正常</p>
 <p class="chk">☐ <code>/admin/login</code> 能登录</p>
 <p class="chk">☐ <code>/install.php</code> 已删除，根目录 <code>install.lock</code> 存在</p>
-<p class="chk">☐ 计划任务日志每 5 分钟有新行</p>
+<p class="chk">☐ 计划任务日志每 1 分钟有新行</p>
 <p class="chk">☐ 下一单测试订单 → 支付 → 自动建号</p>
 <p class="chk">☐ <code>/s/&lt;token&gt;</code> 页面能打开，二维码正常</p>
 <p class="chk">☐ 订阅页能买「加量包」，只加流量不改到期</p>
@@ -237,6 +237,6 @@ mysqldump -u vpnshop -p&#x27;你的密码&#x27; vpnshop | gzip &gt; /www/backup/
 sqlite3 /www/wwwroot/shop.example.com/data/shop.db &quot;.backup &#x27;/www/backup/shop.db&#x27;&quot;</code></pre>
 <hr>
 <h2>附：目录说明</h2>
-<table><thead><tr><th>路径</th><th>作用</th></tr></thead><tbody><tr><td><code>public/</code></td><td>网站运行目录，唯一对公网开放</td></tr><tr><td><code>app/</code></td><td>后端代码与配置，禁止直接访问</td></tr><tr><td><code>data/</code></td><td>SQLite 数据库、日志、同步锁、更新备份</td></tr><tr><td><code>public/uploads/</code></td><td>后台上传的背景图等</td></tr><tr><td><code>public/downloads/</code></td><td>使用教程里的客户端安装包（可选）</td></tr><tr><td><code>bin/sync_usage.php</code></td><td>用量同步（5 分钟）</td></tr><tr><td><code>bin/notify.php</code></td><td>到期/流量提醒（30 分钟）</td></tr><tr><td><code>app/update.php</code></td><td>后台一键更新</td></tr><tr><td><code>install.lock</code></td><td>安装锁，删除后会被要求重装</td></tr></tbody></table>
+<table><thead><tr><th>路径</th><th>作用</th></tr></thead><tbody><tr><td><code>public/</code></td><td>网站运行目录，唯一对公网开放</td></tr><tr><td><code>app/</code></td><td>后端代码与配置，禁止直接访问</td></tr><tr><td><code>data/</code></td><td>SQLite 数据库、日志、同步锁、更新备份</td></tr><tr><td><code>public/uploads/</code></td><td>后台上传的背景图等</td></tr><tr><td><code>public/downloads/</code></td><td>使用教程里的客户端安装包（可选）</td></tr><tr><td><code>bin/sync_usage.php</code></td><td>用量同步（1 分钟）</td></tr><tr><td><code>bin/notify.php</code></td><td>到期/流量提醒（30 分钟）</td></tr><tr><td><code>app/update.php</code></td><td>后台一键更新</td></tr><tr><td><code>install.lock</code></td><td>安装锁，删除后会被要求重装</td></tr></tbody></table>
 <hr>
 <p>版本 1.1.3 · 适用于 PHP 8.1+</p></div></body></html>

@@ -1121,14 +1121,24 @@ elseif ($path === '/admin') {
     $abnormal   = count(array_filter($rows, fn($r) => in_array($r['status'], ['exhausted', 'expired'], true)));
     $usageRate  = $totalQuota > 0 ? $totalUsed / $totalQuota * 100 : 0;
 
-    // 在线（10 分钟内活动过）：按邮箱去重，同一个人多台设备/多个账号只算 1
-    $since10 = date('Y-m-d H:i:s', $nowTs - 600);
-    $q10 = db()->quote($since10);
-    $online = (int)db()->query("SELECT COUNT(*) FROM (
-            SELECT DISTINCT LOWER(s.email) AS k FROM sub_accounts a JOIN subs s ON s.id=a.sub_id WHERE a.last_seen >= {$q10}
-            UNION
-            SELECT DISTINCT LOWER(o.email) AS k FROM order_accounts a JOIN orders o ON o.id=a.order_id WHERE a.last_seen >= {$q10}
-        ) WHERE k <> ''")->fetchColumn();
+    // 在线（2 分钟内活动过）：直接读面板实时值，按邮箱去重
+    $online = 0;
+    try {
+        $liveMap  = panel_live_map();
+        $seenMail = [];
+        if ($liveMap) {
+            $cutTs = $nowTs - 120;
+            foreach (db()->query("SELECT s.email AS email, a.uuid AS uuid FROM sub_accounts a JOIN subs s ON s.id=a.sub_id") as $r) {
+                $v = (string)($liveMap[strtolower((string)$r['uuid'])] ?? '');
+                if ($v !== '' && (int)strtotime($v) >= $cutTs) $seenMail[strtolower(trim((string)$r['email']))] = 1;
+            }
+            foreach (db()->query("SELECT o.email AS email, a.uuid AS uuid FROM order_accounts a JOIN orders o ON o.id=a.order_id") as $r) {
+                $v = (string)($liveMap[strtolower((string)$r['uuid'])] ?? '');
+                if ($v !== '' && (int)strtotime($v) >= $cutTs) $seenMail[strtolower(trim((string)$r['email']))] = 1;
+            }
+            $online = count($seenMail);
+        }
+    } catch (Throwable $e) {}
 
     // 今日 / 累计
     $today = date('Y-m-d');
@@ -1186,7 +1196,7 @@ elseif ($path === '/admin') {
         echo '<div class="actions" style="justify-content:space-between;align-items:center">';
         echo '<h2 style="margin:0">概览</h2>';
         echo '<div class="actions" style="margin:0"><a class="btn sm" href="/admin?sync=1">立即同步</a></div></div>';
-        echo '<p class="muted small">每 5 分钟自动同步用量；更新于 ' . date('Y-m-d H:i:s') . '</p>';
+        echo '<p class="muted small">每分钟自动同步用量；更新于 ' . date('Y-m-d H:i:s') . '</p>';
 
 
         /* KPI */
@@ -1442,6 +1452,33 @@ elseif ($path === '/admin/subs') {
     redirect('/admin/users');
 }
 
+elseif ($path === '/admin/users/live') {
+    require_admin();
+    header('Content-Type: application/json; charset=utf-8');
+    $live = panel_live_map();
+    $map  = [];
+    foreach (db()->query("SELECT s.email AS email, a.uuid AS uuid FROM sub_accounts a JOIN subs s ON s.id=a.sub_id") as $r) {
+        $k = strtolower(trim((string)$r['email']));
+        if ($k !== '') $map[$k][] = strtolower((string)$r['uuid']);
+    }
+    foreach (db()->query("SELECT o.email AS email, a.uuid AS uuid FROM order_accounts a JOIN orders o ON o.id=a.order_id") as $r) {
+        $k = strtolower(trim((string)$r['email']));
+        if ($k !== '') $map[$k][] = strtolower((string)$r['uuid']);
+    }
+    $cut = time() - 120;
+    $out = [];
+    foreach ($map as $email => $uuids) {
+        $best = ''; $bestTs = 0;
+        foreach (array_unique($uuids) as $uu) {
+            $v = (string)($live[$uu] ?? '');
+            $t = $v !== '' ? (int)strtotime($v) : 0;
+            if ($t > $bestTs) { $bestTs = $t; $best = $v; }
+        }
+        $out[$email] = ['o' => ($bestTs > 0 && $bestTs >= $cut) ? 1 : 0, 'ago' => $best !== '' ? ago_text($best) : '从未'];
+    }
+    echo json_encode($out, JSON_UNESCAPED_UNICODE);
+    exit;
+}
 elseif ($path === '/admin/users') {
     require_admin();
     expire_stale_orders();
@@ -1483,8 +1520,16 @@ elseif ($path === '/admin/users') {
             $seen   = max($seen, (string)($u['pool']['last_seen'] ?? ''));
         }
         $seenUuid = [];
+        $uuids = [];
+        if ($u['pool']) {
+            foreach (sub_accounts((int)$u['pool']['id']) as $a) {
+                $x = strtolower((string)($a['uuid'] ?? ''));
+                if ($x !== '') $uuids[$x] = true;
+            }
+        }
         foreach ($u['singles'] as $o) {
             $uk = (string)($o['uuid'] ?? '');
+            if ($uk !== '') $uuids[strtolower($uk)] = true;
             if ($uk === '' || !isset($seenUuid[$uk])) $used += (float)$o['used_gb'];
             if ($uk !== '') $seenUuid[$uk] = true;
             $quota += (float)$o['traffic_gb'];
@@ -1497,6 +1542,7 @@ elseif ($path === '/admin/users') {
             $seen = max($seen, (string)($o['last_seen'] ?? ''));
         }
         $u['used'] = $used; $u['quota'] = $quota; $u['expire'] = $exp; $u['seen'] = $seen;
+        $u['uuids'] = array_keys($uuids);
     }
     unset($u);
     usort($users, function ($a, $b) { return $b['used'] <=> $a['used']; });
@@ -1523,6 +1569,20 @@ elseif ($path === '/admin/users') {
     }
     $users = $filtered;
 
+    // 打开页面直接读面板实时在线，不等同步
+    try {
+        $liveMap = panel_live_map();
+        if ($liveMap) {
+            foreach ($users as &$u) {
+                foreach (($u['uuids'] ?? []) as $uu) {
+                    $lv = (string)($liveMap[$uu] ?? '');
+                    if ($lv !== '' && $lv > (string)$u['seen']) $u['seen'] = $lv;
+                }
+            }
+            unset($u);
+        }
+    } catch (Throwable $e) {}
+
     page('用户', function () use ($users, $q, $type, $state) {
         echo '<div class="actions" style="justify-content:space-between;align-items:center">';
         echo '<h2 style="margin:0">用户</h2>';
@@ -1543,14 +1603,14 @@ elseif ($path === '/admin/users') {
         echo '</form>';
         echo '<p class="muted small">共 ' . count($users) . ' 位用户。</p>';
         if (!$users) { echo '<div class="panel"><p class="muted">没有符合条件的用户。带筛选条件时点「重置」看全部。</p></div>'; return; }
-        $onlineSince = time() - 600;
+        $onlineSince = time() - 120;
         echo '<table><tr><th>用户</th><th>状态</th><th>类型</th><th>已用 / 总量</th><th>到期</th><th>最近使用</th><th>操作</th></tr>';
         foreach ($users as $u) {
             $pct = $u['quota'] > 0 ? $u['used'] / $u['quota'] * 100 : 0;
             $fresh = $u['expire'] !== '' && strtotime($u['expire']) < time();
             $isOnline = $u['seen'] !== '' && (strtotime((string)$u['seen']) ?: 0) >= $onlineSince;
-            echo '<tr><td><b>' . e($u['email']) . '</b></td>';
-            echo '<td>' . ($isOnline ? '<span class="pill ok">在线</span>' : '<span class="pill">离线</span>') . '</td>';
+            echo '<tr data-u="' . e(strtolower((string)$u['email'])) . '"><td><b>' . e($u['email']) . '</b></td>';
+            echo '<td class="stcell">' . ($isOnline ? '<span class="pill ok">在线</span>' : '<span class="pill">离线</span>') . '</td>';
             echo '<td>';
             if ($u['pool']) echo '<span class="pill t-all">全地区</span> ';
             if ($u['singles']) echo '<span class="pill t-single">单地区×' . count($u['singles']) . '</span>';
@@ -1558,10 +1618,16 @@ elseif ($path === '/admin/users') {
             echo '<td>' . e(gb_text($u['used'])) . ' / ' . ($u['quota'] > 0 ? e(gb_text($u['quota'])) . ' <span class="muted small">(' . pct_text($pct) . ')</span>' : '不限量');
             echo '<div class="progress"><i class="' . ($pct >= 95 ? 'bad' : ($pct >= 75 ? 'warn' : 'ok')) . '" style="width:' . pct_width($pct) . '"></i></div></td>';
             echo '<td class="small">' . e(expire_label(strtotime($u['expire']))) . ($fresh ? ' <span class="pill bad">已过期</span>' : '') . '</td>';
-            echo '<td class="small">' . e(ago_text($u['seen'])) . '</td>';
+            echo '<td class="small seencell">' . e(ago_text($u['seen'])) . '</td>';
             echo '<td><a class="btn xs" href="/admin/users/' . rawurlencode($u['email']) . '">查看</a></td></tr>';
         }
         echo '</table>';
+        echo '<script>(function(){var rows=function(){return [].slice.call(document.querySelectorAll("tr[data-u]"));};'
+           . 'setInterval(function(){fetch("/admin/users/live",{headers:{"Accept":"application/json"},credentials:"same-origin"})'
+           . '.then(function(r){return r.json();}).then(function(d){rows().forEach(function(tr){var v=d[tr.getAttribute("data-u")];if(!v)return;'
+           . 'var st=tr.querySelector(".stcell"),sc=tr.querySelector(".seencell");'
+           . 'if(st)st.innerHTML=v.o?"<span class=\"pill ok\">在线</span>":"<span class=\"pill\">离线</span>";'
+           . 'if(sc)sc.textContent=v.ago;});}).catch(function(){});},15000);})();</script>';
     });
 }
 

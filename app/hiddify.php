@@ -175,6 +175,25 @@ class HiddifyPanel
     }
 
     public function getUser(string $uuid): array { $this->login(); return $this->api('GET', 'user/' . rawurlencode($uuid) . '/'); }
+
+    /** 拉取面板全部用户（用于后台在线状态，实时） */
+    public function listUsers(int $limit = 500): array
+    {
+        $this->login();
+        $all = [];
+        $offset = 0;
+        for ($page = 0; $page < 20; $page++) {
+            $r = $this->api('GET', 'user/?limit=' . $limit . '&offset=' . $offset);
+            $items = $r['users'] ?? $r['items'] ?? $r['results'] ?? null;
+            if (!is_array($items)) {
+                if (is_array($r) && array_is_list($r)) $items = $r; else return $all;
+            }
+            foreach ($items as $u) $all[] = $u;
+            if (count($items) < $limit) break;
+            $offset += $limit;
+        }
+        return $all;
+    }
     public function updateUser(string $uuid, array $patch): array { $this->login(); return $this->api('PATCH', 'user/' . rawurlencode($uuid) . '/', $patch); }
     /** 探测面板时区差：改一次同值 comment，读回 last_modified_time（面板本地时间） */
     public function probeTimezoneDelta(string $uuid): ?int
