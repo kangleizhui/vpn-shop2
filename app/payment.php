@@ -309,9 +309,10 @@ function provision_on_server(array $o, array $srv): array {
                 $patch = ['package_days' => $newDays, 'start_date' => date('Y-m-d'), 'enable' => true];
                 $mode = plan_reset_mode((int)$o['plan_id']);
                 if ($mode !== 'no_reset' && (string)($u['mode'] ?? 'no_reset') !== $mode) $patch['mode'] = $mode;
-                // 原账号不限量（0）就保持不限量，不能被一次续费改成限量
-                if ($oldLimit > 0) $patch['usage_limit_GB'] = $oldLimit + (float)$o['traffic_gb'];
+                // 不限量（0）保持不限量；已过期则旧额度作废，只给新套餐额度
+                if ($oldLimit > 0) $patch['usage_limit_GB'] = $remain > 0 ? $oldLimit + (float)$o['traffic_gb'] : (float)$o['traffic_gb'];
                 $panel->updateUser((string)$prev['uuid'], $patch);
+                if ($remain <= 0) { try { $panel->resetUsage((string)$prev['uuid']); } catch (Throwable $e) { slog('warn', 'reset usage: ' . $e->getMessage()); } }
                 return ['uuid' => (string)$prev['uuid'], 'sub_url' => $panel->subUrl((string)$prev['uuid']), 'action' => 'renew'];
             }
         } catch (Throwable $e) {
@@ -368,7 +369,10 @@ function provision_pool(array $o): array {
 
     // 1) 池：同邮箱复用，续费叠加额度与天数
     $sub = get_sub_by_email((string)$o['email']);
+    $wasExpired = true;
     if ($sub) {
+        $expTs = strtotime((string)$sub['expire_at']) ?: 0;
+        $wasExpired = $expTs > 0 && $expTs < time();
         $sub = extend_sub($sub, (float)$o['traffic_gb'], (int)$o['days']);
     } else {
         $sub = create_sub((string)$o['email'], (float)$o['traffic_gb'], (int)$o['days']);
@@ -403,6 +407,7 @@ function provision_pool(array $o): array {
                         if ($resetMode !== 'no_reset' && (string)($u['mode'] ?? 'no_reset') !== $resetMode) $upd['mode'] = $resetMode;
                         $panel->updateUser((string)$acc['uuid'], $upd);
                         $subUrl = $panel->subUrl((string)$acc['uuid']);
+                        if ($wasExpired) { try { $panel->resetUsage((string)$acc['uuid']); } catch (Throwable $e) { slog('warn', 'reset usage: ' . $e->getMessage()); } }
                         db()->prepare("UPDATE sub_accounts SET sub_url=?, region=?, last_sync=? WHERE id=?")
                             ->execute([$subUrl, server_region($srv), now(), (int)$acc['id']]);
                         $done[] = ['region' => server_region($srv), 'uuid' => (string)$acc['uuid'], 'sub_url' => $subUrl, 'action' => 'renew'];
@@ -427,6 +432,7 @@ function provision_pool(array $o): array {
                         ];
                         if ($resetMode !== 'no_reset' && (string)($pu['mode'] ?? 'no_reset') !== $resetMode) $upd['mode'] = $resetMode;
                         $panel->updateUser((string)$prevAcc['uuid'], $upd);
+                        if ($wasExpired) { try { $panel->resetUsage((string)$prevAcc['uuid']); } catch (Throwable $e) { slog('warn', 'reset usage: ' . $e->getMessage()); } }
                         $adoptUrl = $panel->subUrl((string)$prevAcc['uuid']);
                         db()->prepare("INSERT INTO sub_accounts (sub_id,server_id,uuid,sub_url,region,last_sync) VALUES (?,?,?,?,?,?)")
                             ->execute([(int)$sub['id'], (int)$srv['id'], (string)$prevAcc['uuid'], $adoptUrl, server_region($srv), now()]);

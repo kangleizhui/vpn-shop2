@@ -228,9 +228,9 @@
       var left = parseInt(el.getAttribute('data-ts'), 10) - now;
       if (isNaN(left)) return;
       if (left <= 0) {
-        el.textContent = '已失效';
+        el.textContent = el.getAttribute('data-dead') || '已失效';
         el.classList.add('dead');
-        dead = true;
+        if (el.getAttribute('data-reload') !== '0') dead = true;
         return;
       }
       var h = Math.floor(left / 3600), m = Math.floor((left % 3600) / 60), sec = left % 60;

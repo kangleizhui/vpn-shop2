@@ -195,6 +195,8 @@ class HiddifyPanel
         return $all;
     }
     public function updateUser(string $uuid, array $patch): array { $this->login(); return $this->api('PATCH', 'user/' . rawurlencode($uuid) . '/', $patch); }
+    /** 清零面板用量（新周期开始） */
+    public function resetUsage(string $uuid): array { $this->login(); return $this->api('PATCH', 'users/' . rawurlencode($uuid) . '/', ['reset_usage' => true]); }
     /** 探测面板时区差：改一次同值 comment，读回 last_modified_time（面板本地时间） */
     public function probeTimezoneDelta(string $uuid): ?int
     {

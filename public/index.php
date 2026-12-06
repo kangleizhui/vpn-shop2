@@ -663,7 +663,7 @@ elseif (preg_match('#^/s/([a-f0-9]{16,64})$#', $path, $m)) {
 
     $left     = max(0, $quota - $used);
     $pct      = $quota > 0 ? min(100, $used / $quota * 100) : 0;
-    $daysLeft = $expireTs > 0 ? (int)floor(($expireTs - time()) / 86400) : -1;
+    $daysLeft = $expireTs > 0 ? (($expireTs - time()) <= 0 ? -1 : max(1, (int)ceil(($expireTs - time()) / 86400))) : -1;
     $barCls   = $pct >= 95 ? 'bad' : ($pct >= 80 ? 'warn' : '');
     $stMap    = ['active' => ['正常', 'ok'], 'exhausted' => ['流量已用尽', 'bad'], 'expired' => ['已到期', 'bad']];
     if ($daysLeft < 0 && $expireTs > 0) $stMap['active'] = ['已到期', 'bad'];
@@ -704,8 +704,9 @@ elseif (preg_match('#^/s/([a-f0-9]{16,64})$#', $path, $m)) {
     echo '<div class="substats">';
     echo '<div><span>已用流量</span><b>' . gb_html($used) . '</b></div>';
     echo '<div><span>剩余流量</span><b>' . ($quota > 0 ? gb_html($left) : '不限量') . '</b></div>';
-    echo '<div><span>到期时间</span><b class="sm">' . e(expire_label($expireTs, $ordDays)) . '</b></div>';
-    echo '<div><span>剩余天数</span><b>' . (is_no_expire($ordDays) ? '不限时' : ($daysLeft >= 0 ? $daysLeft . '<em>天</em>' : '—')) . '</b></div>';
+    [$leftLabel, $leftHtml] = left_cell($expireTs, (int)$ordDays);
+    echo '<div><span>到期时间</span><b class="sm">' . e(expire_text($expireTs, (int)$ordDays)) . '</b></div>';
+    echo '<div><span>' . $leftLabel . '</span><b>' . $leftHtml . '</b></div>';
     echo '</div>';
 
     echo '<div class="progress big"><i class="' . $barCls . '" style="width:' . pct_width($pct) . '"></i></div>';
@@ -842,7 +843,7 @@ elseif (preg_match('#^/order/([A-Za-z0-9]+)$#', $path, $m)) {
             $left     = max(0, $quota - $used);
             $pct      = $quota > 0 ? min(100, $used / $quota * 100) : 0;
             $bar      = $pct >= 95 ? 'bad' : ($pct >= 80 ? 'warn' : '');
-            $daysLeft = $expireTs > 0 ? (int)floor(($expireTs - time()) / 86400) : -1;
+            $daysLeft = $expireTs > 0 ? (($expireTs - time()) <= 0 ? -1 : max(1, (int)ceil(($expireTs - time()) / 86400))) : -1;
 
             $rawUrl = (string)$o['sub_url'];
             if ($rawUrl === '' && !empty($o['sub_token'])) {
@@ -857,8 +858,9 @@ elseif (preg_match('#^/order/([A-Za-z0-9]+)$#', $path, $m)) {
             echo '<div class="substats">';
             echo '<div><span>已用流量</span><b>' . gb_html($used) . '</b></div>';
             echo '<div><span>剩余流量</span><b>' . ($quota > 0 ? gb_html($left) : '不限量') . '</b></div>';
-            echo '<div><span>到期时间</span><b class="sm">' . e(expire_label($expireTs, (int)$o['days'])) . '</b></div>';
-            echo '<div><span>剩余天数</span><b>' . (is_no_expire((int)$o['days']) ? '不限时' : ($daysLeft >= 0 ? $daysLeft . '<em>天</em>' : '—')) . '</b></div>';
+            [$leftLabel, $leftHtml] = left_cell($expireTs, (int)$o['days']);
+            echo '<div><span>到期时间</span><b class="sm">' . e(expire_text($expireTs, (int)$o['days'])) . '</b></div>';
+            echo '<div><span>' . $leftLabel . '</span><b>' . $leftHtml . '</b></div>';
             echo '</div>';
             echo '<div class="progress big"><i class="' . $bar . '" style="width:' . pct_width($pct) . '"></i></div>';
             echo '<div class="muted small" style="margin-top:8px">' . ($quota > 0 ? '共 ' . e(gb_text($quota)) . '，已用 ' . pct_text($pct) : '不限量，已用 ' . e(gb_text($used))) . ' · ' . $nodeCnt . ' 条节点'
@@ -959,8 +961,11 @@ elseif ($path === '/query') {
                     } elseif ($expTs > 0 && $expTs < time()) {
                         echo ' · <span style="color:var(--bad)">已于 ' . e(date('Y-m-d', $expTs)) . ' 到期</span>';
                     } elseif ($expTs > 0) {
-                        $dLeft = max(0, (int)ceil(($expTs - time()) / 86400));
-                        echo ' · <span style="color:var(--ok)">剩 ' . $dLeft . ' 天</span>';
+                        if ($expTs - time() < 86400) {
+                            echo ' · <span style="color:var(--ok)">剩 <span class="cd" data-ts="' . (int)$expTs . '" data-dead="已到期" data-reload="0">--</span></span>';
+                        } else {
+                            echo ' · <span style="color:var(--ok)">剩 ' . (int)ceil(($expTs - time()) / 86400) . ' 天</span>';
+                        }
                         echo ' · <span style="color:var(--muted)">' . e(date('Y-m-d', $expTs)) . ' 到期</span>';
                     }
                 }

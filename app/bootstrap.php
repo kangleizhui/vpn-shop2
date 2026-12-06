@@ -165,6 +165,29 @@ function expire_label($expireTs, $days = 0): string {
     return $expireTs > 0 ? date('Y-m-d', $expireTs) : '—';
 }
 
+/** 剩余时间块：不足 1 天改用实时倒计时，天数用整数 */
+function left_cell(int $expireTs, int $days): array {
+    if (is_no_expire($days)) return ['剩余天数', '不限时'];
+    if ($expireTs <= 0) return ['剩余天数', '—'];
+    $left = $expireTs - time();
+    if ($left <= 0) return ['剩余天数', '已到期'];
+    if ($left < 86400) {
+        return ['剩余时间', '<span class="cd" data-ts="' . $expireTs . '" data-dead="已到期" data-reload="0">--</span>'];
+    }
+    return ['剩余天数', (int)ceil($left / 86400) . '<em>天</em>'];
+}
+
+/** 到期文案：不足 1 天带具体时分 */
+function expire_text(int $expireTs, int $days): string {
+    if (is_no_expire($days)) return '不限时';
+    if ($expireTs > 0) {
+        $left = $expireTs - time();
+        if ($left > 0 && $left < 86400) return date('m-d H:i', $expireTs);
+        if ($left <= 0 && $left > -86400) return date('m-d H:i', $expireTs) . ' 已到期';
+    }
+    return expire_label($expireTs, $days);
+}
+
 /** 百分比文案：极小的占比保留两位小数，避免 0.08% 显示成 0% */
 function pct_text(float $p): string {
     $p = max(0.0, $p);
