@@ -9,6 +9,7 @@ require __DIR__ . '/../app/mailer.php';
 require __DIR__ . '/../app/notify.php';
 require __DIR__ . '/../app/update.php';
 require __DIR__ . '/../app/theme.php';
+require __DIR__ . '/../app/seo.php';
 
 if (!is_installed()) { header('Location: /install.php'); exit; }
 
@@ -19,14 +20,12 @@ if ($path === '') $path = '/';
 
 
 function page_head(string $title): void {
-    $site = cfg('site_name', '云商城');
-    echo '<!doctype html><html lang="zh-CN"><head><meta charset="utf-8">';
+    $seo = seo_meta(seo_path(), $title);
+    echo '<!doctype html><html lang="' . e($seo['lang']) . '"><head><meta charset="utf-8">';
     echo '<meta name="viewport" content="width=device-width,initial-scale=1">';
-    echo '<title>' . e($title) . ' - ' . e($site) . '</title>';
-    echo '<meta name="description" content="' . e($site) . '：高速稳定的节点订阅服务，多地区可选，支付后自动开通。">';
+    echo '<title>' . e($seo['title']) . '</title>';
+    echo seo_head_html($seo);
     echo '<meta name="theme-color" content="' . e(theme_params()['primary']) . '">';
-    echo '<meta property="og:title" content="' . e($title) . ' - ' . e($site) . '">';
-    echo '<meta property="og:description" content="高速稳定的节点订阅服务，多地区可选，支付后自动开通。">';
     echo '<link rel="stylesheet" href="/assets/style.css?v=' . (@filemtime(__DIR__ . '/assets/style.css') ?: '1') . '">';
     echo theme_css();
     echo '</head><body>';
@@ -137,7 +136,7 @@ function page_foot(): void {
     $c = cfg('contact');
     if ($c !== '') echo ' · 客服：' . e($c);
     echo '<script src="/assets/ui.js?v=' . (@filemtime(__DIR__ . '/assets/ui.js') ?: '1') . '"></script>';
-    echo '</p></div></footer><script>(function(){var ts=document.querySelectorAll("main table");for(var i=0;i<ts.length;i++){var rs=ts[i].querySelectorAll("tr"),head=null;for(var j=0;j<rs.length;j++){if(rs[j].querySelector("th")){head=rs[j];break;}}if(!head)continue;var ls=[],cs=head.children;for(var k=0;k<cs.length;k++)ls.push(cs[k].textContent.trim());for(var m=0;m<rs.length;m++){if(rs[m]===head)continue;var tds=rs[m].children;for(var n=0;n<tds.length;n++){if(ls[n])tds[n].setAttribute("data-label",ls[n]);}}}})();</script></body></html>';
+    echo '</p></div></footer>' . seo_body_html() . '<script>(function(){var ts=document.querySelectorAll("main table");for(var i=0;i<ts.length;i++){var rs=ts[i].querySelectorAll("tr"),head=null;for(var j=0;j<rs.length;j++){if(rs[j].querySelector("th")){head=rs[j];break;}}if(!head)continue;var ls=[],cs=head.children;for(var k=0;k<cs.length;k++)ls.push(cs[k].textContent.trim());for(var m=0;m<rs.length;m++){if(rs[m]===head)continue;var tds=rs[m].children;for(var n=0;n<tds.length;n++){if(ls[n])tds[n].setAttribute("data-label",ls[n]);}}}})();</script></body></html>';
 }
 function alerts(): void {
     foreach (take_flashes() as $f) echo '<div class="alert ' . e($f['t']) . '">' . nl2br(e($f['m'])) . '</div>';
@@ -1804,6 +1803,18 @@ elseif ($path === '/admin/settings') {
         csrf_check();
         $act = (string)($_POST['act'] ?? 'save');
 
+        // SEO 主动推送
+        if ($act === 'ping') {
+            $r = seo_ping_all();
+            $parts = [];
+            foreach ($r['items'] as $it) {
+                $code = (int)$it['code'];
+                $parts[] = $it['name'] . ' ' . ($code > 0 ? ('HTTP ' . $code) : (string)$it['body']);
+            }
+            flash('推送完成 · ' . implode(' ｜ ', $parts));
+            redirect('/admin/settings#seo');
+        }
+
         // 恢复默认外观
         if ($act === 'reset_appearance') {
             set_setting('theme_primary', '#2f6b45');
@@ -1976,6 +1987,12 @@ elseif ($path === '/admin/settings') {
             } else {
                 $upErr = '保存背景图失败，请检查 public/uploads 目录权限';
             }
+        }
+
+        if (isset($_POST['seo_section'])) {
+            $seoErr = '';
+            seo_save($_POST, $_FILES, $seoErr);
+            if ($seoErr !== '') $upErr = $upErr !== '' ? $upErr . '；' . $seoErr : $seoErr;
         }
 
         flash($upErr !== '' ? $upErr : '设置已保存', $upErr !== '' ? 'err' : 'ok');
@@ -2197,7 +2214,13 @@ elseif ($path === '/admin/settings') {
         echo '<label>确认新密码<input type="password" name="new_admin_pass2" autocomplete="new-password" minlength="8"></label>';
         echo '</div></details>';
 
+        seo_fields();
         echo '<button class="btn wide" style="margin-top:16px">保存设置</button></form>';
+
+        echo '<div class="panel" style="margin-top:16px"><h3>提交收录</h3>';
+        echo '<p class="muted small" style="margin:0 0 10px">把 sitemap 里的 ' . count(seo_urls()) . ' 条链接主动推给搜索引擎，收录更快。百度需推送 token，Bing 需 IndexNow Key（在上方 SEO 里填）。</p>';
+        echo '<form method="post" style="margin:0"><input type="hidden" name="act" value="ping">' . csrf_field()
+           . '<button class="btn ghost">立即推送</button></form></div>';
 
         echo '<script>(function(){'
             . 'var root=document.documentElement,hex=document.getElementById("themeHex"),acc=document.getElementById("themeAccent"),'
@@ -2588,6 +2611,30 @@ elseif ($path === '/tutorial') {
 
         echo '<p style="text-align:center;margin:28px 0 8px"><a class="btn" href="/">返回首页选购套餐</a></p>';
     });
+}
+/* ================= SEO / 搜索引擎 ================= */
+elseif ($path === '/robots.txt') {
+    header('Content-Type: text/plain; charset=utf-8');
+    header('Cache-Control: public, max-age=3600');
+    echo seo_robots();
+    exit;
+}
+elseif ($path === '/sitemap.xml') {
+    if (seo_get('sitemap_on') !== '1') { http_response_code(404); exit; }
+    header('Content-Type: application/xml; charset=utf-8');
+    header('Cache-Control: public, max-age=3600');
+    echo seo_sitemap();
+    exit;
+}
+elseif (preg_match('#^/([A-Za-z0-9\-]{8,128})\.txt$#', $path, $sm)
+        && trim((string)seo_get('indexnow_key')) !== '' && $sm[1] === trim((string)seo_get('indexnow_key'))) {
+    header('Content-Type: text/plain; charset=utf-8');
+    echo $sm[1];
+    exit;
+}
+elseif ($path === '/admin/seo') {
+    require_admin();
+    redirect('/admin/settings#seo');
 }
 else {
     http_response_code(404);
