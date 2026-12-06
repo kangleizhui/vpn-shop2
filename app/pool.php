@@ -21,29 +21,64 @@ function sub_accounts(int $subId): array {
     return $st->fetchAll();
 }
 
-function create_sub(string $email, float $quotaGb, int $days): array {
+/** 同邮箱 + 同节点范围 + 同重置模式 = 同一份订阅（只有这三种都相同才合并） */
+function get_sub_for_plan(string $email, string $scope, string $resetMode): ?array {
+    $st = db()->prepare("SELECT * FROM subs WHERE LOWER(email)=? AND scope=? AND reset_mode=? ORDER BY id DESC LIMIT 1");
+    $st->execute([strtolower(trim($email)), $scope, $resetMode]);
+    return $st->fetch() ?: null;
+}
+/** 该邮箱有效期内的订阅（快到期优先），用于没指定订阅时的加量兜底 */
+function get_active_sub_by_email(string $email): ?array {
+    $st = db()->prepare("SELECT * FROM subs WHERE LOWER(email)=? AND status='active' AND expire_at > ? ORDER BY expire_at ASC LIMIT 1");
+    $st->execute([strtolower(trim($email)), now()]);
+    return $st->fetch() ?: null;
+}
+/** 该面板账号是否已绑定到别的订阅/订单（用于禁止跨订阅接管） */
+function uuid_bound_elsewhere(string $uuid, int $subId): bool {
+    if ($uuid === '') return false;
+    $st = db()->prepare("SELECT COUNT(*) FROM sub_accounts WHERE uuid=? AND sub_id<>?");
+    $st->execute([$uuid, $subId]);
+    if ((int)$st->fetchColumn() > 0) return true;
+    $st = db()->prepare("SELECT COUNT(*) FROM order_accounts a JOIN orders o ON o.id=a.order_id WHERE a.uuid=? AND o.status='provisioned'");
+    $st->execute([$uuid]);
+    return (int)$st->fetchColumn() > 0;
+}
+function create_sub(string $email, float $quotaGb, int $days, string $scope = 'all', string $resetMode = 'no_reset', string $planName = ''): array {
     $token = bin2hex(random_bytes(16));
     $expire = date('Y-m-d H:i:s', time() + $days * 86400);
-    $st = db()->prepare("INSERT INTO subs (token,email,quota_gb,used_gb,expire_at,status,created_at) VALUES (?,?,?,0,?,'active',?)");
-    $st->execute([$token, $email, $quotaGb, $expire, now()]);
+    $st = db()->prepare("INSERT INTO subs (token,email,quota_gb,base_quota_gb,used_gb,expire_at,status,created_at,scope,reset_mode,plan_name) VALUES (?,?,?,?,0,?,'active',?,?,?,?)");
+    $st->execute([$token, $email, $quotaGb, $quotaGb, $expire, now(), $scope, $resetMode, $planName]);
     return get_sub((int)db()->lastInsertId());
 }
 
-function extend_sub(array $sub, float $quotaGb, int $days): array {
+function extend_sub(array $sub, float $quotaGb, int $days, bool $isTopup = false): array {
     $expTs = strtotime((string)$sub['expire_at']) ?: 0;
     // 已过期的订阅作废：额度=新套餐，用量清零，从今天重新算
     if ($expTs > 0 && $expTs < time()) {
         $expire = date('Y-m-d H:i:s', max(time(), $expTs) + $days * 86400);
-        $st = db()->prepare("UPDATE subs SET quota_gb=?, used_gb=0, expire_at=?, status='active' WHERE id=?");
-        $st->execute([$quotaGb, $expire, (int)$sub['id']]);
+        $st = db()->prepare("UPDATE subs SET quota_gb=?, base_quota_gb=?, topup_gb=0, used_gb=0, expire_at=?, status='active' WHERE id=?");
+        $st->execute([$quotaGb, $quotaGb, $expire, (int)$sub['id']]);
         return get_sub((int)$sub['id']);
     }
-    $base = max(time(), $expTs ?: time());
-    $expire = date('Y-m-d H:i:s', $base + $days * 86400);
-    // 原池不限量（quota<=0）就保持不限量
-    $newQuota = (float)$sub['quota_gb'] > 0 ? (float)$sub['quota_gb'] + $quotaGb : 0.0;
-    $st = db()->prepare("UPDATE subs SET quota_gb=?, expire_at=?, status='active' WHERE id=?");
-    $st->execute([$newQuota, $expire, (int)$sub['id']]);
+    $baseT = max(time(), $expTs ?: time());
+    $expire = date('Y-m-d H:i:s', $baseT + $days * 86400);
+    $monthly = (string)($sub['reset_mode'] ?? 'no_reset') !== 'no_reset';
+    if ($monthly) {
+        // 每月重置：只延长时间；月额度取套餐较高值，加量包只在本周期内有效
+        $monthBase = (float)($sub['base_quota_gb'] ?? 0) ?: (float)$sub['quota_gb'];
+        $topup     = (float)($sub['topup_gb'] ?? 0);
+        if ($isTopup) { $topup += $quotaGb; }
+        elseif ($monthBase > 0) { $monthBase = max($monthBase, $quotaGb); }
+        $newBase  = $monthBase > 0 ? $monthBase : 0.0;
+        $newQuota = $newBase > 0 ? $newBase + $topup : 0.0;
+        $st = db()->prepare("UPDATE subs SET quota_gb=?, base_quota_gb=?, topup_gb=?, expire_at=?, status='active' WHERE id=?");
+        $st->execute([$newQuota, $newBase, $topup, $expire, (int)$sub['id']]);
+    } else {
+        // 一次性套餐：额度直接叠加
+        $newQuota = (float)$sub['quota_gb'] > 0 ? (float)$sub['quota_gb'] + $quotaGb : 0.0;
+        $st = db()->prepare("UPDATE subs SET quota_gb=?, base_quota_gb=?, expire_at=?, status='active' WHERE id=?");
+        $st->execute([$newQuota, $newQuota, $expire, (int)$sub['id']]);
+    }
     return get_sub((int)$sub['id']);
 }
 
@@ -63,9 +98,11 @@ function pool_sync(int $subId, bool $enforce = true): array {
     $quota = (float)$sub['quota_gb'];
     $items = [];
     $total = 0.0;
+    $totalCur = 0.0;
     $errors = [];
 
     $tzProbed = [];
+    $maxReset = '';
     foreach ($accs as $a) {
         $srv = get_server((int)$a['server_id']);
         if (!$srv) { $errors[] = 'server#' . $a['server_id'] . ' 不存在'; continue; }
@@ -85,20 +122,39 @@ function pool_sync(int $subId, bool $enforce = true): array {
             $limit = (float)($u['usage_limit_GB'] ?? 0);
             $enabled = !empty($u['enable']);
             $seen = panel_time((string)($u['last_online'] ?? ''), $sid);
+            $lr = (string)($u['last_reset_time'] ?? '');
+            if ($lr > $maxReset) $maxReset = $lr;
             // 全地区：面板值只取增量自己记账，面板重置/换号/加减服务器都不会让总量倒退
             $prev = (float)($a['panel_used'] ?? 0);
             $delta = $usage >= $prev ? ($usage - $prev) : $usage;
             $items[] = ['acc' => $a, 'srv' => $srv, 'panel' => $panel, 'usage' => $usage, 'limit' => $limit,
                         'enabled' => $enabled, 'seen' => $seen, 'delta' => $delta];
             $total += $delta;
+            $totalCur += $usage;
         } catch (Throwable $e) {
             $errors[] = $a['region'] . '：' . $e->getMessage();
         }
     }
 
+    // 每月重置套餐：面板进入新周期时，一次性加量作废
+    $monthlyReset0 = (string)($sub['reset_mode'] ?? 'no_reset') !== 'no_reset';
+    if ($monthlyReset0 && $maxReset !== '' && (string)($sub['last_reset'] ?? '') !== ''
+        && $maxReset !== (string)$sub['last_reset']) {
+        $baseQ = (float)($sub['base_quota_gb'] ?? 0) ?: (float)$sub['quota_gb'];
+        db()->prepare("UPDATE subs SET topup_gb=0, quota_gb=? WHERE id=?")->execute([$baseQ, $subId]);
+        $sub['quota_gb'] = $baseQ; $sub['topup_gb'] = 0;
+        $quota = $baseQ;
+        slog('info', "pool {$sub['token']} new period, one-time topup cleared");
+    }
+    if ($maxReset !== '' && $maxReset !== (string)($sub['last_reset'] ?? '')) {
+        db()->prepare("UPDATE subs SET last_reset=? WHERE id=?")->execute([$maxReset, $subId]);
+    }
+
     $maxSeen = '';
     foreach ($items as $it) if ($it['seen'] > $maxSeen) $maxSeen = $it['seen'];
-    $totalUsed = (float)$sub['used_gb'] + $total;
+    // 每月重置的套餐：用量按面板当前周期算（面板会自己清零），不能累加成终身用量
+    $monthlyReset = (string)($sub['reset_mode'] ?? 'no_reset') !== 'no_reset';
+    $totalUsed = $monthlyReset ? $totalCur : ((float)$sub['used_gb'] + $total);
     if ($maxSeen !== '') {
         db()->prepare("UPDATE subs SET used_gb=?, last_sync=?, last_seen=? WHERE id=?")
             ->execute([$totalUsed, now(), $maxSeen, $subId]);
@@ -147,7 +203,7 @@ function pool_sync(int $subId, bool $enforce = true): array {
             // quota=0 表示不限量：限额置 0（面板按不限处理）
             $allow = $quota > 0 ? max(0.01, $quota - $others) : 0.0;
             $need = $quota > 0
-                ? (abs($allow - $it['limit']) > 1.0 || !$it['enabled'] || $it['limit'] <= 0)
+                ? (abs($allow - $it['limit']) > max(0.01, $allow * 0.01) || !$it['enabled'] || $it['limit'] <= 0)
                 : (!$it['enabled'] || $it['limit'] > 0);
             if ($need) {
                 try {
@@ -341,8 +397,9 @@ function admin_update_sub(int $subId, array $in): array
     }
     if ($ts <= time()) $on = false;   // 到期时间已过 → 直接停用
     $subStatus = $on ? 'active' : ($ts <= time() ? 'expired' : 'disabled');
-    db()->prepare("UPDATE subs SET email=?, note=?, quota_gb=?, expire_at=?, status=? WHERE id=?")
-        ->execute([$email, $note, $limit, $expireStr, $subStatus, $subId]);
+    // 管理员手动设的上限=新基准，一次性加量作废
+    db()->prepare("UPDATE subs SET email=?, note=?, quota_gb=?, base_quota_gb=?, topup_gb=0, expire_at=?, status=? WHERE id=?")
+        ->execute([$email, $note, $limit, $limit, $expireStr, $subStatus, $subId]);
 
     $total = (float)$sub['used_gb'];
     $ok = 0; $errs = [];

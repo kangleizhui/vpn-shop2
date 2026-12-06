@@ -117,11 +117,15 @@ function topup_check(string $email, string $target = ''): array {
         if ((float)$eff['quota'] <= 0) return ['ok' => false, 'msg' => '原订阅是不限量套餐，无需加量'];
         return ['ok' => true, 'type' => 'single'];
     }
-    $sub = get_sub_by_email($email);
+    $sub = get_active_sub_by_email($email);
     if ($sub) {
-        if (strtotime((string)$sub['expire_at']) < time()) return ['ok' => false, 'msg' => '该订阅已到期，请先续费再买加量包'];
+        $st = db()->prepare("SELECT COUNT(*) FROM subs WHERE LOWER(email)=? AND status='active' AND expire_at > ?");
+        $st->execute([strtolower(trim($email)), now()]);
+        if ((int)$st->fetchColumn() > 1) return ['ok' => false, 'msg' => '该邮箱有多份订阅，请到订阅页选择要加量的那一份'];
         return ['ok' => true, 'type' => 'pool'];
     }
+    $last = get_sub_by_email($email);
+    if ($last) return ['ok' => false, 'msg' => '该订阅已到期，请先续费再买加量包'];
     $st = db()->prepare("SELECT * FROM orders WHERE LOWER(email)=? AND status='provisioned' AND note='single' ORDER BY id DESC LIMIT 1");
     $st->execute([strtolower($email)]);
     $prev = $st->fetch();
@@ -171,11 +175,11 @@ function provision_topup(array $o): array {
     }
 
     // 1) 全地区共享池
-    $sub = $tsub ?: ($target === '' ? get_sub_by_email($email) : null);
+    $sub = $tsub ?: ($target === '' ? get_active_sub_by_email($email) : null);
     if ($sub) {
         $expired = strtotime((string)$sub['expire_at']) < time();
         if ($expired) return ['ok' => false, 'msg' => '该订阅已到期，请先续费再买加量包'];
-        extend_sub($sub, $gb, 0); // days=0：只加流量，到期不变
+        extend_sub($sub, $gb, 0, true); // days=0：只加流量；每月重置套餐只在本周期有效
         try { pool_sync((int)$sub['id']); } catch (Throwable $e) { slog('warn', 'topup pool sync: ' . $e->getMessage()); }
         db()->prepare("UPDATE orders SET status='provisioned', paid_at=CASE WHEN paid_at='' THEN ? ELSE paid_at END,
                        note='topup', sub_id=?, sub_token=?, sub_url=? WHERE id=?")
@@ -367,15 +371,22 @@ function provision_pool(array $o): array {
     $servers = all_servers(true);
     if (!$servers) return ['ok' => false, 'msg' => '没有可用的服务器'];
 
-    // 1) 池：同邮箱复用，续费叠加额度与天数
-    $sub = get_sub_by_email((string)$o['email']);
+    // 1) 池：同邮箱 + 同节点范围 + 同重置模式 才合并；否则新建独立订阅
+    $planScope = plan_scope((int)$o['plan_id']);
+    $planReset = plan_reset_mode((int)$o['plan_id']);
+    $sub = get_sub_for_plan((string)$o['email'], $planScope, $planReset);
     $wasExpired = true;
+    $subWasNew = false;
+    $subBefore = null;
     if ($sub) {
         $expTs = strtotime((string)$sub['expire_at']) ?: 0;
         $wasExpired = $expTs > 0 && $expTs < time();
+        $subBefore = ['quota_gb' => $sub['quota_gb'], 'used_gb' => $sub['used_gb'], 'expire_at' => $sub['expire_at'], 'status' => $sub['status']];
         $sub = extend_sub($sub, (float)$o['traffic_gb'], (int)$o['days']);
     } else {
-        $sub = create_sub((string)$o['email'], (float)$o['traffic_gb'], (int)$o['days']);
+        $sub = create_sub((string)$o['email'], (float)$o['traffic_gb'], (int)$o['days'],
+                          $planScope, $planReset, (string)$o['plan_name']);
+        $subWasNew = true;
     }
     $quota = (float)$sub['quota_gb'];
     $used = (float)$sub['used_gb'];
@@ -418,9 +429,9 @@ function provision_pool(array $o): array {
                 }
             }
 
-            // 同邮箱在这台服务器已有账号（例如之前买过单地区套餐）：直接接管，不再新建面板用户
+            // 同邮箱在这台服务器已有账号：仅当该账号没被别的订阅/订单占用时才接管
             $prevAcc = find_prev_account((string)$o['email'], (int)$srv['id']);
-            if ($prevAcc && (string)$prevAcc['uuid'] !== '') {
+            if ($prevAcc && (string)$prevAcc['uuid'] !== '' && !uuid_bound_elsewhere((string)$prevAcc['uuid'], (int)$sub['id'])) {
                 try {
                     $pu = $panel->getUser((string)$prevAcc['uuid']);
                     if (!empty($pu['uuid']) && empty($pu['deleted'])) {
@@ -471,6 +482,15 @@ function provision_pool(array $o): array {
     }
 
     if (!$done) {
+        // 全部服务器失败：回滚订阅变动，避免重试时重复叠加额度
+        try {
+            if ($subWasNew) {
+                db()->prepare("DELETE FROM subs WHERE id=?")->execute([(int)$sub['id']]);
+            } elseif ($subBefore) {
+                db()->prepare("UPDATE subs SET quota_gb=?, used_gb=?, expire_at=?, status=? WHERE id=?")
+                    ->execute([$subBefore['quota_gb'], $subBefore['used_gb'], $subBefore['expire_at'], $subBefore['status'], (int)$sub['id']]);
+            }
+        } catch (Throwable $e) { slog('warn', 'pool rollback: ' . $e->getMessage()); }
         db()->prepare("UPDATE orders SET status='failed', note=? WHERE id=?")
             ->execute([mb_substr(implode(' | ', $errs), 0, 500), $orderId]);
         return ['ok' => false, 'msg' => implode('; ', $errs)];

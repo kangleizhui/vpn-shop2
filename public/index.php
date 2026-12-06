@@ -283,7 +283,8 @@ elseif ($path === '/buy') {
         echo '<input type="hidden" name="plan_id" value="' . (int)$plan['id'] . '">';
 
         if (($plan['kind'] ?? 'normal') === 'topup') {
-            echo '<div class="alert ok">流量加量包：只增加 <b>' . gb_text($plan['traffic_gb']) . '</b> 流量，<b>到期时间不变</b>，不延长天数。</div>';
+            echo '<div class="alert ok">流量加量包：只增加 <b>' . gb_text($plan['traffic_gb']) . '</b> 流量，<b>到期时间不变</b>，不延长天数。'
+               . '<br><span class="muted small">说明：每月重置的套餐（季度/包年/长期），加量只在当前计费周期内有效。</span></div>';
             if ($tEmail !== '') {
                 echo '<div class="alert ok">正在为订阅 <b>' . e($tEmail) . '</b> 加量。</div>';
                 echo '<input type="hidden" name="email" value="' . e($tEmail) . '">';
@@ -648,7 +649,7 @@ elseif (preg_match('#^/s/([a-f0-9]{16,64})$#', $path, $m)) {
         $used     = (float)$sub['used_gb'];
         $expireTs = strtotime((string)$sub['expire_at']) ?: 0;
         $status   = (string)$sub['status'];
-        $planName = '全地区共享套餐';
+        $planName = trim((string)($sub['plan_name'] ?? '')) !== '' ? (string)$sub['plan_name'] : '全地区共享套餐';
         $accs     = sub_accounts((int)$sub['id']);
     } else {
         $email    = (string)$order['email'];
@@ -725,7 +726,7 @@ elseif (preg_match('#^/s/([a-f0-9]{16,64})$#', $path, $m)) {
 
     $normalPlans = db()->query("SELECT * FROM plans WHERE enabled=1 AND kind<>'topup' ORDER BY sort,id")->fetchAll();
     if ($normalPlans) {
-        echo '<div class="panel"><h3>购买 / 续费套餐</h3><p class="muted small">续费会叠加到该邮箱的订阅上，不会新建账号</p>';
+        echo '<div class="panel"><h3>购买 / 续费套餐</h3><p class="muted small">同一套餐续费会叠加到这份订阅；购买不同套餐会新建一份独立订阅（独立链接）</p>';
         foreach ($normalPlans as $np) {
             $same = trim((string)$np['name']) === trim((string)$planName);
             echo '<a class="btn wide" style="margin-top:8px" href="/buy?plan=' . (int)$np['id'] . '&sub=' . e($token) . '">'
@@ -872,7 +873,7 @@ elseif (preg_match('#^/order/([A-Za-z0-9]+)$#', $path, $m)) {
             echo '<div class="qrbox qrcenter"><div id="qr"></div></div>';
             echo '<div class="copybox"><input id="suburl" readonly value="' . e($rawUrl) . '">';
             echo '<button class="btn sm" type="button" onclick="copySub(this)">复制</button></div>';
-            echo '<p class="muted small">客户端选「订阅 / Subscription」→ 粘贴链接即可。同邮箱续费会自动叠加，不会新建账号。用量每 5 分钟同步一次。</p>';
+            echo '<p class="muted small">客户端选「订阅 / Subscription」→ 粘贴链接即可。同一套餐续费会自动叠加；不同套餐会新建独立订阅。用量每分钟自动同步。</p>';
 
             if ($isMerged && $accs) {
                 echo '<details class="muted small" style="margin-top:10px"><summary>查看各地区独立链接</summary>';
@@ -1507,27 +1508,25 @@ elseif ($path === '/admin/users') {
     $keyOf  = function ($email) { return strtolower(trim((string)$email)); };
     foreach ($subs as $sb) {
         $k = $keyOf($sb['email']);
-        if (!isset($users[$k])) $users[$k] = ['email' => $sb['email'], 'pool' => null, 'singles' => []];
-        $users[$k]['pool'] = $sb;
+        if (!isset($users[$k])) $users[$k] = ['email' => $sb['email'], 'pools' => [], 'singles' => []];
+        $users[$k]['pools'][] = $sb;
     }
     foreach ($orders as $o) {
         if ((string)($o['note'] ?? '') !== 'single') continue;
         $k = $keyOf($o['email']);
-        if (!isset($users[$k])) $users[$k] = ['email' => $o['email'], 'pool' => null, 'singles' => []];
+        if (!isset($users[$k])) $users[$k] = ['email' => $o['email'], 'pools' => [], 'singles' => []];
         $users[$k]['singles'][] = $o;
     }
     foreach ($users as &$u) {
         $used = 0.0; $quota = 0.0; $exp = ''; $seen = '';
-        if ($u['pool']) {
-            $used  += (float)$u['pool']['used_gb'];
-            $quota += (float)$u['pool']['quota_gb'];
-            $exp    = max($exp, (string)$u['pool']['expire_at']);
-            $seen   = max($seen, (string)($u['pool']['last_seen'] ?? ''));
-        }
         $seenUuid = [];
         $uuids = [];
-        if ($u['pool']) {
-            foreach (sub_accounts((int)$u['pool']['id']) as $a) {
+        foreach ($u['pools'] as $sb) {
+            $used  += (float)$sb['used_gb'];
+            $quota += (float)$sb['quota_gb'];
+            $exp    = max($exp, (string)$sb['expire_at']);
+            $seen   = max($seen, (string)($sb['last_seen'] ?? ''));
+            foreach (sub_accounts((int)$sb['id']) as $a) {
                 $x = strtolower((string)($a['uuid'] ?? ''));
                 if ($x !== '') $uuids[$x] = true;
             }
@@ -1560,7 +1559,7 @@ elseif ($path === '/admin/users') {
     $filtered = [];
     foreach ($users as $u) {
         if ($q !== '' && stripos((string)$u['email'], $q) === false) continue;
-        $hasPool   = $u['pool'] !== null;
+        $hasPool   = !empty($u['pools']);
         $hasSingle = !empty($u['singles']);
         if ($type === 'pool' && !$hasPool) continue;
         if ($type === 'single' && !$hasSingle) continue;
@@ -1617,7 +1616,7 @@ elseif ($path === '/admin/users') {
             echo '<tr data-u="' . e(strtolower((string)$u['email'])) . '"><td><b>' . e($u['email']) . '</b></td>';
             echo '<td class="stcell">' . ($isOnline ? '<span class="pill ok">在线</span>' : '<span class="pill">离线</span>') . '</td>';
             echo '<td>';
-            if ($u['pool']) echo '<span class="pill t-all">全地区</span> ';
+            if ($u['pools']) echo '<span class="pill t-all">全地区' . (count($u['pools']) > 1 ? '×' . count($u['pools']) : '') . '</span> ';
             if ($u['singles']) echo '<span class="pill t-single">单地区×' . count($u['singles']) . '</span>';
             echo '</td>';
             echo '<td>' . e(gb_text($u['used'])) . ' / ' . ($u['quota'] > 0 ? e(gb_text($u['quota'])) . ' <span class="muted small">(' . pct_text($pct) . ')</span>' : '不限量');
@@ -1648,22 +1647,23 @@ elseif (preg_match('#^/admin/users/([^/]+)/add-traffic$#', $path, $m) && $_SERVE
 elseif (preg_match('#^/admin/users/([^/]+)$#', $path, $m)) {
     require_admin();
     $email  = urldecode($m[1]);
-    $st = db()->prepare("SELECT * FROM subs WHERE email=? ORDER BY id DESC LIMIT 1"); $st->execute([$email]);
-    $pool = $st->fetch() ?: null;
+    $st = db()->prepare("SELECT * FROM subs WHERE email=? ORDER BY id DESC"); $st->execute([$email]);
+    $pools = $st->fetchAll();
+    $pool = $pools[0] ?? null;
     $st = db()->prepare("SELECT * FROM orders WHERE email=? AND note='single' AND status='provisioned' ORDER BY id DESC"); $st->execute([$email]);
     $singles = $st->fetchAll();
     if (!$pool && !$singles) { http_response_code(404); exit('用户不存在'); }
 
-    $poolPlan = '';
-    $poolNodes = 0;
-    if ($pool) {
-        $st = db()->prepare("SELECT plan_name FROM orders WHERE sub_id=? ORDER BY id DESC LIMIT 1"); $st->execute([(int)$pool['id']]);
-        $poolPlan = (string)($st->fetchColumn() ?: '');
-        $st = db()->prepare("SELECT COUNT(*) FROM sub_accounts WHERE sub_id=?"); $st->execute([(int)$pool['id']]);
-        $poolNodes = (int)$st->fetchColumn();
+    $poolCards = [];
+    foreach ($pools as $ps) {
+        $st = db()->prepare("SELECT plan_name FROM orders WHERE sub_id=? ORDER BY id DESC LIMIT 1"); $st->execute([(int)$ps['id']]);
+        $pn = (string)($st->fetchColumn() ?: '');
+        if ($pn === '' && !empty($ps['plan_name'])) $pn = (string)$ps['plan_name'];
+        $st = db()->prepare("SELECT COUNT(*) FROM sub_accounts WHERE sub_id=?"); $st->execute([(int)$ps['id']]);
+        $poolCards[] = ['sub' => $ps, 'plan' => $pn, 'nodes' => (int)$st->fetchColumn()];
     }
 
-    page('用户 · ' . $email, function () use ($email, $pool, $singles, $poolPlan, $poolNodes) {
+    page('用户 · ' . $email, function () use ($email, $pool, $pools, $singles, $poolCards) {
         echo '<div class="actions" style="justify-content:space-between;align-items:center">';
         echo '<h2 style="margin:0;overflow-wrap:anywhere">' . e($email) . '</h2>';
         echo '<a class="btn ghost" href="/admin/users">返回</a></div>';
@@ -1674,18 +1674,19 @@ elseif (preg_match('#^/admin/users/([^/]+)$#', $path, $m)) {
         echo '<button class="btn sm">加流量</button></form>';
         echo '<span class="muted small">只加流量，到期时间不变</span></div>';
 
-        if ($pool) {
-            $pct = (float)$pool['quota_gb'] > 0 ? (float)$pool['used_gb'] / (float)$pool['quota_gb'] * 100 : 0;
+        foreach ($poolCards as $card) {
+            $ps  = $card['sub'];
+            $pct = (float)$ps['quota_gb'] > 0 ? (float)$ps['used_gb'] / (float)$ps['quota_gb'] * 100 : 0;
             echo '<div class="panel" style="margin:0 0 14px">';
-            echo '<div class="paneltop"><h3>全地区共享 <span class="pill t-all">全地区</span></h3><span class="muted small">' . $poolNodes . ' 个节点</span></div>';
-            echo '<div class="kv"><span>套餐</span><b>' . e($poolPlan !== '' ? $poolPlan : '全地区') . '</b></div>';
-            echo '<div class="kv"><span>流量</span><b>' . e(gb_text($pool['used_gb'])) . ' / ' . ((float)$pool['quota_gb'] > 0 ? e(gb_text($pool['quota_gb'])) : '不限量') . '（' . pct_text($pct) . '）</b></div>';
+            echo '<div class="paneltop"><h3>全地区共享 <span class="pill t-all">全地区</span></h3><span class="muted small">' . (int)$card['nodes'] . ' 个节点</span></div>';
+            echo '<div class="kv"><span>套餐</span><b>' . e($card['plan'] !== '' ? $card['plan'] : '全地区') . '</b></div>';
+            echo '<div class="kv"><span>流量</span><b>' . e(gb_text($ps['used_gb'])) . ' / ' . ((float)$ps['quota_gb'] > 0 ? e(gb_text($ps['quota_gb'])) : '不限量') . '（' . pct_text($pct) . '）</b></div>';
             echo '<div class="progress big"><i class="' . ($pct >= 95 ? 'bad' : ($pct >= 75 ? 'warn' : '')) . '" style="width:' . pct_width($pct) . '"></i></div>';
-            echo '<div class="kv"><span>到期</span><b>' . e(expire_label(strtotime((string)$pool['expire_at']))) . '</b></div>';
-            echo '<div class="kv"><span>状态</span><b>' . e((string)$pool['status']) . '</b></div>';
-            echo '<div class="actions"><a class="btn sm" href="/admin/subs/' . (int)$pool['id'] . '/edit">编辑</a>';
-            echo '<a class="btn sm ghost" target="_blank" href="/s/' . e($pool['token']) . '">订阅页</a>';
-            echo '<a class="btn sm ghost" href="/admin/users?sync=' . (int)$pool['id'] . '">同步</a></div></div>';
+            echo '<div class="kv"><span>到期</span><b>' . e(expire_label(strtotime((string)$ps['expire_at']))) . '</b></div>';
+            echo '<div class="kv"><span>状态</span><b>' . e((string)$ps['status']) . '</b></div>';
+            echo '<div class="actions"><a class="btn sm" href="/admin/subs/' . (int)$ps['id'] . '/edit">编辑</a>';
+            echo '<a class="btn sm ghost" target="_blank" href="/s/' . e($ps['token']) . '">订阅页</a>';
+            echo '<a class="btn sm ghost" href="/admin/users?sync=' . (int)$ps['id'] . '">同步</a></div></div>';
         }
 
         foreach ($singles as $o) {

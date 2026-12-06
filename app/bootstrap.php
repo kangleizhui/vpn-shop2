@@ -98,6 +98,12 @@ function migrate_common_columns(PDO $pdo): void {
         ['orders', 'panel_enable', 'INTEGER NOT NULL DEFAULT 1'],
         ['plans', 'kind', "TEXT NOT NULL DEFAULT 'normal'"],
         ['plans', 'reset_mode', "TEXT NOT NULL DEFAULT 'no_reset'"],
+        ['subs', 'scope', "TEXT NOT NULL DEFAULT 'all'"],
+        ['subs', 'reset_mode', "TEXT NOT NULL DEFAULT 'no_reset'"],
+        ['subs', 'plan_name', "TEXT NOT NULL DEFAULT ''"],
+        ['subs', 'base_quota_gb', 'REAL NOT NULL DEFAULT 0'],
+        ['subs', 'topup_gb', 'REAL NOT NULL DEFAULT 0'],
+        ['subs', 'last_reset', "TEXT NOT NULL DEFAULT ''"],
     ];
     $added = [];
     foreach ($add as [$t, $c, $def]) {
@@ -110,6 +116,21 @@ function migrate_common_columns(PDO $pdo): void {
     if (!empty($added['sub_accounts.panel_used'])) {
         try { $pdo->exec("UPDATE sub_accounts SET panel_used = usage_gb"); } catch (Throwable $e) {}
     }
+    // 老订阅补 scope/reset_mode/plan_name（按最近一单的套餐回填）
+    if (!empty($added['subs.reset_mode']) || !empty($added['subs.plan_name'])) {
+        try {
+            $pdo->exec("UPDATE subs SET scope='all',
+                reset_mode=COALESCE((SELECT p.reset_mode FROM orders o JOIN plans p ON p.id=o.plan_id WHERE o.sub_id=subs.id ORDER BY o.id DESC LIMIT 1),'no_reset'),
+                plan_name=COALESCE((SELECT o.plan_name FROM orders o WHERE o.sub_id=subs.id ORDER BY o.id DESC LIMIT 1),'')
+                WHERE plan_name='' OR reset_mode=''");
+        } catch (Throwable $e) {}
+    }
+    // 幂等：老订阅补基准额度（0=不限量的保持 0），查一次再决定要不要写
+    try {
+        if ((int)$pdo->query("SELECT COUNT(*) FROM subs WHERE base_quota_gb=0 AND quota_gb>0")->fetchColumn() > 0) {
+            $pdo->exec("UPDATE subs SET base_quota_gb=quota_gb WHERE base_quota_gb=0 AND quota_gb>0");
+        }
+    } catch (Throwable $e) {}
     // 老数据补 start_gb = 前一天的累计值
     if (!empty($added['stats_daily.start_gb'])) {
         try {
