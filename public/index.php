@@ -1867,13 +1867,22 @@ elseif ($path === '/admin/settings') {
         if ($fullForm) {
             set_setting('test_mode', isset($_POST['test_mode']) ? '1' : '0');
             set_setting('notify_enabled', isset($_POST['notify_enabled']) ? '1' : '0');
-            // 支付渠道开关
-            $chs = array_values(array_intersect((array)($_POST['pay_channels'] ?? []),
-                ['epay','epay_alipay','epay_wxpay','alipay_page','alipay_wap','alipay_qr','wechat_native','wechat_h5','wechat_jsapi']));
-            if (in_array('epay_alipay', $chs, true) || in_array('epay_wxpay', $chs, true)) $chs[] = 'epay';
-            $chs = array_values(array_unique(array_diff($chs, ['epay_alipay', 'epay_wxpay'])));
-            set_setting('pay_channels', implode(',', $chs));
-            set_setting('pay_channels_set', '1');
+            // 支付渠道开关：只有当前版本的表单（带 pay_form 标记）才允许改动，
+            // 防止浏览器缓存的旧设置页保存时把开关清空。
+            if (isset($_POST['pay_form'])) {
+                $chs = array_values(array_intersect((array)($_POST['pay_channels'] ?? []),
+                    ['epay','epay_alipay','epay_wxpay','alipay_page','alipay_wap','alipay_qr','wechat_native','wechat_h5','wechat_jsapi']));
+                if (in_array('epay_alipay', $chs, true) || in_array('epay_wxpay', $chs, true)) $chs[] = 'epay';
+                $chs = array_values(array_unique(array_diff($chs, ['epay_alipay', 'epay_wxpay'])));
+                $oldCh = setting('pay_channels');
+                $newCh = implode(',', $chs);
+                set_setting('pay_channels', $newCh);
+                set_setting('pay_channels_set', '1');
+                if ($oldCh !== $newCh) {
+                    slog('warn', 'pay_channels [' . $oldCh . '] -> [' . $newCh . '] ip=' . (string)($_SERVER['REMOTE_ADDR'] ?? '')
+                        . ' ua=' . substr((string)($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 70));
+                }
+            }
 
             // 首页抽屉自定义菜单
             $nt = (array)($_POST['nav_title'] ?? []);
@@ -2041,6 +2050,7 @@ elseif ($path === '/admin/settings') {
            . 'lock();})();</script>';
 
         echo '<details class="fold"' . (setting('pay_channels') === '' ? ' open' : '') . '><summary>支付设置</summary><div class="foldbody">';
+        echo '<input type="hidden" name="pay_form" value="1">';
         echo '<label class="row"><input type="checkbox" name="test_mode" value="1" ' . (test_mode() ? 'checked' : '') . '> 测试模式（收银台多出「模拟支付成功」选项，仅管理员可见，不扣款）</label>';
         echo '<p class="muted small" style="margin:10px 0 2px">点开每一行可展开该方式的配置；只显示「已启用 + 配置完整」的方式。</p>';
         $enabledIds = pay_enabled_ids();
