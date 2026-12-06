@@ -1830,6 +1830,13 @@ elseif ($path === '/admin/settings') {
         }
 
         // 系统更新
+        if ($act === 'set_channel') {
+            $c = (($_POST['channel'] ?? '') === 'beta') ? 'beta' : 'stable';
+            set_setting('update_channel', $c);
+            upd_clear_cache();
+            flash('更新通道已切换为' . ($c === 'beta' ? '测试版（vpn-shop-wzb）' : '稳定版（旧仓库）') . '，点「检查更新」获取最新版本', 'ok');
+            redirect('/admin/settings');
+        }
         if ($act === 'check_update') {
             $info = upd_check(true);
             if (!empty($info['ok'])) {
@@ -2250,11 +2257,26 @@ elseif ($path === '/admin/settings') {
         $uNew = $uchk ? upd_has_new($ust, $uchk) : false;
         echo '<div class="panel" style="margin-top:16px">';
         echo '<h3>系统更新</h3>';
+        $uch = upd_channel();
+        echo '<form method="post" style="margin:0 0 12px">' . csrf_field()
+            . '<input type="hidden" name="act" value="set_channel">'
+            . '<div style="display:flex;gap:18px;flex-wrap:wrap;align-items:center">'
+            . '<span class="muted small">更新通道</span>'
+            . '<label style="display:inline-flex;align-items:center;gap:7px;font-size:13px;cursor:pointer">'
+            . '<input type="radio" name="channel" value="stable" style="width:auto;margin:0"' . ($uch === 'stable' ? ' checked' : '') . '> 稳定版'
+            . '<span class="muted small">旧仓库</span></label>'
+            . '<label style="display:inline-flex;align-items:center;gap:7px;font-size:13px;cursor:pointer">'
+            . '<input type="radio" name="channel" value="beta" style="width:auto;margin:0"' . ($uch === 'beta' ? ' checked' : '') . '> 测试版'
+            . '<span class="muted small">vpn-shop-wzb</span></label>'
+            . '<button class="btn ghost" style="height:32px;padding:0 12px;font-size:12px">切换通道</button>'
+            . '</div>'
+            . '<p class="muted small" style="margin:8px 0 0">稳定版=旧仓库，只收稳定改动；测试版=vpn-shop-wzb，功能最新。切换后需要重新检查更新。</p>'
+            . '</form>';
         echo '<p class="muted small" style="margin:0 0 10px">当前版本 v' . e($ust['version'])
             . ($ust['sha'] !== '' ? ' · ' . e(substr($ust['sha'], 0, 7)) : '')
             . ($ust['time'] !== '' ? ' · 更新于 ' . e($ust['time']) : '') . '</p>';
         if ($uchk) {
-            echo '<p class="small" style="margin:0 0 8px">GitHub 最新：<b>v' . e($uchk['version']) . '</b>'
+            echo '<p class="small" style="margin:0 0 8px">GitHub 最新（' . e(upd_channel_name()) . '）：<b>v' . e($uchk['version']) . '</b>'
                 . ($uchk['sha'] !== '' ? ' · ' . e(substr($uchk['sha'], 0, 7)) : '')
                 . ($uchk['date'] !== '' ? ' · ' . e(substr(str_replace('T', ' ', (string)$uchk['date']), 0, 16)) : '') . '</p>';
             if (!empty($uchk['note'])) {

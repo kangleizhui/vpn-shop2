@@ -10,10 +10,35 @@ declare(strict_types=1);
  *  - 只认固定的仓库地址，避免被改成任意来源
  */
 
-const UPDATE_REPO      = 'kangleizhui/vpn-shop';
+const UPDATE_REPO_STABLE = 'kangleizhui/vpn-shop2';       // 稳定版：旧仓库
+const UPDATE_REPO_BETA   = 'kangleizhui/vpn-shop-wzb';   // 测试版：新仓库
 const UPDATE_BRANCH    = 'main';
 const UPDATE_CACHE_TTL = 300;   // 检查结果缓存 5 分钟
 const UPDATE_SKIP      = ['app/config.php', 'data', '.git'];
+
+/** 当前更新通道：stable（默认）/ beta */
+function upd_channel(): string
+{
+    $c = strtolower(trim((string)setting('update_channel', 'stable')));
+    return $c === 'beta' ? 'beta' : 'stable';
+}
+
+/** 当前通道对应的仓库 */
+function upd_repo(): string
+{
+    return upd_channel() === 'beta' ? UPDATE_REPO_BETA : UPDATE_REPO_STABLE;
+}
+
+function upd_channel_name(): string
+{
+    return upd_channel() === 'beta' ? '测试版' : '稳定版';
+}
+
+/** 切换通道后清掉旧的检查结果 */
+function upd_clear_cache(): void
+{
+    @unlink(DATA_DIR . '/update_check.json');
+}
 
 function upd_http(string $url, int $timeout = 15): ?string
 {
@@ -60,7 +85,9 @@ function upd_cached(): ?array
     $f = DATA_DIR . '/update_check.json';
     if (!is_file($f)) return null;
     $j = json_decode((string)@file_get_contents($f), true);
-    return is_array($j) && !empty($j['ok']) ? $j : null;
+    if (!is_array($j) || empty($j['ok'])) return null;
+    if ((string)($j['repo'] ?? '') !== upd_repo()) return null;   // 换过通道，旧结果作废
+    return $j;
 }
 
 /** 检查 GitHub 最新提交 */
@@ -77,7 +104,7 @@ function upd_check(bool $force = false): array
     $sha = '';
     $date = '';
     $note = '';
-    $api = upd_http('https://api.github.com/repos/' . UPDATE_REPO . '/commits/' . UPDATE_BRANCH);
+    $api = upd_http('https://api.github.com/repos/' . upd_repo() . '/commits/' . UPDATE_BRANCH);
     if ($api !== null) {
         $j = json_decode($api, true);
         if (is_array($j)) {
@@ -89,7 +116,7 @@ function upd_check(bool $force = false): array
 
     // 版本号走 API（raw CDN 会缓存，刚推的改动可能读不到）
     $ver = '';
-    $cj = upd_http('https://api.github.com/repos/' . UPDATE_REPO . '/contents/VERSION?ref=' . UPDATE_BRANCH, 10);
+    $cj = upd_http('https://api.github.com/repos/' . upd_repo() . '/contents/VERSION?ref=' . UPDATE_BRANCH, 10);
     if ($cj !== null) {
         $c = json_decode($cj, true);
         if (is_array($c) && !empty($c['content'])) {
@@ -98,7 +125,7 @@ function upd_check(bool $force = false): array
     }
     if ($ver === '') {
         $ver = trim((string)upd_http(
-            'https://raw.githubusercontent.com/' . UPDATE_REPO . '/' . UPDATE_BRANCH . '/VERSION',
+            'https://raw.githubusercontent.com/' . upd_repo() . '/' . UPDATE_BRANCH . '/VERSION',
             10
         ));
     }
@@ -113,6 +140,8 @@ function upd_check(bool $force = false): array
         'version'    => $ver !== '' ? $ver : '未知',
         'date'       => $date,
         'note'       => strtok($note, "\n") ?: '',
+        'repo'       => upd_repo(),
+        'channel'    => upd_channel(),
         'checked_at' => time(),
     ];
     @file_put_contents(DATA_DIR . '/update_check.json', json_encode($info, JSON_UNESCAPED_UNICODE));
@@ -225,7 +254,7 @@ function upd_apply(): array
         }
         $ref  = (string)($info['sha'] ?? '');
         if ($ref === '') $ref = UPDATE_BRANCH;
-        $body = upd_http('https://codeload.github.com/' . UPDATE_REPO . '/zip/' . rawurlencode($ref), 90);
+        $body = upd_http('https://codeload.github.com/' . upd_repo() . '/zip/' . rawurlencode($ref), 90);
         if ($body === null || strlen($body) < 1000) {
             return ['ok' => false, 'msg' => '下载更新包失败，请检查服务器网络', 'files' => 0, 'backup' => '', 'version' => ''];
         }
