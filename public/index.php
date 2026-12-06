@@ -2265,6 +2265,14 @@ elseif ($path === '/admin/settings') {
         } else {
             echo '<p class="muted small" style="margin:0 0 10px">还没有检查过，点下面的按钮获取 GitHub 最新版本。</p>';
         }
+        if (!is_writable(APP_ROOT)) {
+            $u = 'www';
+            if (function_exists('posix_getpwuid') && function_exists('posix_geteuid')) {
+                $pw = @posix_getpwuid(posix_geteuid());
+                if (is_array($pw) && !empty($pw['name'])) $u = (string)$pw['name'];
+            }
+            echo '<div class="alert warn small">站点目录当前不可写，一键更新会失败。请在服务器执行：<code>chown -R ' . e($u . ':' . $u . ' ' . APP_ROOT) . '</code></div>';
+        }
         echo '<div class="actions" style="margin:0">';
         echo '<form method="post" style="margin:0"><input type="hidden" name="act" value="check_update">'
             . csrf_field() . '<button class="btn ghost">检查更新</button></form>';

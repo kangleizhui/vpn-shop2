@@ -203,7 +203,13 @@ function upd_apply(): array
         return ['ok' => false, 'msg' => '服务器缺少 zip 扩展，无法更新', 'files' => 0, 'backup' => '', 'version' => ''];
     }
     if (!is_writable(APP_ROOT)) {
-        return ['ok' => false, 'msg' => '站点目录不可写，请检查权限', 'files' => 0, 'backup' => '', 'version' => ''];
+        $u = 'www';
+        if (function_exists('posix_getpwuid') && function_exists('posix_geteuid')) {
+            $pw = @posix_getpwuid(posix_geteuid());
+            if (is_array($pw) && !empty($pw['name'])) $u = (string)$pw['name'];
+        }
+        return ['ok' => false, 'msg' => '站点目录不可写。请在服务器执行：chown -R ' . $u . ':' . $u . ' ' . APP_ROOT
+            . '（PHP 运行用户是 ' . $u . '）', 'files' => 0, 'backup' => '', 'version' => ''];
     }
 
     $tmp = DATA_DIR . '/tmp_update_' . bin2hex(random_bytes(4));

@@ -223,7 +223,7 @@ curl -s https://你的域名/install.php -o /dev/null -w &#x27;%{http_code}\n&#x
 <p>后台 → <b>设置</b> → 页面底部「检查更新」→ 有新版本点更新。</p>
 <p>更新规则：</p>
 <ul><li>只覆盖 <code>app/</code>、<code>public/</code>、<code>bin/</code> 代码</li><li>不碰 <code>app/config.php</code>、<code>data/</code>（数据库、日志、上传文件都保留）</li><li>更新前自动打包当前代码到 <code>data/backups/</code></li></ul>
-<blockquote>一键更新要求 <code>app/</code>、<code>public/</code>、<code>bin/</code> 对 <code>www</code> 可写；否则会提示权限不足。</blockquote>
+<blockquote>一键更新要求站点目录对 <code>www</code> 可写。如果提示「站点目录不可写」，执行：<br><code>chown -R www:www /www/wwwroot/你的域名</code><br>手动部署（非宝塔）时把 <code>www</code> 换成 PHP-FPM 的运行用户，通常是 <code>www-data</code>。</blockquote>
 <h3>手动升级</h3>
 <ol><li>先备份（见下）</li><li>覆盖 <code>app/</code>、<code>public/</code>、<code>bin/</code> 下的文件</li><li><b>保留</b> <code>app/config.php</code>、<code>install.lock</code>、<code>data/</code></li><li>访问一次前台，确认无报错</li></ol>
 <h3>备份（建议每天，见 7.3）</h3>
