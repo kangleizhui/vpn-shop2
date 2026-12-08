@@ -487,12 +487,11 @@ elseif (preg_match('#^/pay/([A-Za-z0-9]+)$#', $path, $m)) {
 
         if ($qr !== '') {
             $label = $chosen === 'wechat_native' ? '微信' : '支付宝';
-            echo '<div class="qrpay"><div id="payqr"></div></div>';
+            echo '<div class="qrpay"><div class="payqr-img"><img class="qrimg" alt="支付二维码" src="' . e(qr_src((string)$qr)) . '"></div></div>';
             echo '<div class="copybox"><input id="qrtext" readonly value="' . e($qr) . '"><button class="btn sm" type="button" onclick="copyQr(this)">复制</button></div>';
             echo '<p class="muted center">请用' . e($label) . '扫描二维码支付 ¥' . e(money((float)$o['amount'])) . '，支付成功后自动开通。</p>';
             echo '<p class="muted center small">支付完成后自动开通</p>';
-            echo '<script src="/assets/qrcode.min.js"></script>';
-            echo '<script>(function(){var el=document.getElementById("payqr");if(el&&window.QRCode){new QRCode(el,{text:document.getElementById("qrtext").value,width:220,height:220,correctLevel:QRCode.CorrectLevel.M});}'
+            echo '<script>(function(){'
                . 'setInterval(function(){fetch("/pay/' . e($o['order_no']) . '/status?ch=' . e($chosen) . '").then(function(r){return r.json();}).then(function(d){if(d.paid){location.href="/order/' . e($o['order_no']) . '";}});},3000);'
                . '})();function copyQr(b){var i=document.getElementById("qrtext");i.select();i.setSelectionRange(0,9999);try{navigator.clipboard.writeText(i.value);}catch(e){document.execCommand("copy");}b.innerText="已复制";setTimeout(function(){b.innerText="复制";},1500);}</script>';
         } elseif ($err !== '') {
@@ -719,7 +718,7 @@ elseif (preg_match('#^/s/([a-f0-9]{16,64})$#', $path, $m)) {
     echo '<div class="panel qrpanel">';
     echo '<h3>扫码导入</h3>';
     echo '<p class="muted small">手机用客户端扫码，或复制链接手动添加订阅。Clash / v2rayN / 小火箭 / sing-box 都填这一条。</p>';
-    echo '<div class="qrbox"><div id="qr"></div></div>';
+    echo '<div class="qrbox"><img class="qrimg" alt="订阅二维码" src="' . e(qr_src($rawUrl)) . '"></div>';
     echo '<div class="copybox"><input id="suburl" readonly value="' . e($rawUrl) . '"><button class="btn sm" type="button" onclick="copySub(this)">复制</button></div>';
     echo '<p class="muted small">客户端里选择「订阅 / Subscription」→ 粘贴链接 → 更新即可。流量与到期时间会自动显示。</p>';
     echo '</div>';
@@ -749,8 +748,7 @@ elseif (preg_match('#^/s/([a-f0-9]{16,64})$#', $path, $m)) {
         }
         echo '</div>';
     }
-    echo '<script src="/assets/qrcode.min.js"></script>';
-    echo '<script>(function(){var el=document.getElementById("qr");if(el&&window.QRCode){new QRCode(el,{text:document.getElementById("suburl").value,width:196,height:196,correctLevel:QRCode.CorrectLevel.M});}})();'
+    echo '<script>(function(){})();'
        . 'function copySub(b){var i=document.getElementById("suburl");i.select();i.setSelectionRange(0,9999);try{navigator.clipboard.writeText(i.value);}catch(e){document.execCommand("copy");}b.innerText="已复制";setTimeout(function(){b.innerText="复制";},1500);}'
        . '</script>';
     page_foot();
@@ -870,7 +868,7 @@ elseif (preg_match('#^/order/([A-Za-z0-9]+)$#', $path, $m)) {
             $sTok = trim((string)($o['sub_token'] ?? ''));
             if ($sTok !== '') echo '<div class="actions" style="margin:18px 0 0"><a class="btn" href="/s/' . e($sTok) . '">订阅详情页</a><a class="btn ghost" href="/query">我的订阅</a></div>';
             echo '<h3 style="margin-top:24px">扫码导入</h3>';
-            echo '<div class="qrbox qrcenter"><div id="qr"></div></div>';
+            echo '<div class="qrbox qrcenter"><img class="qrimg" alt="订阅二维码" src="' . e(qr_src((string)$rawUrl)) . '"></div>';
             echo '<div class="copybox"><input id="suburl" readonly value="' . e($rawUrl) . '">';
             echo '<button class="btn sm" type="button" onclick="copySub(this)">复制</button></div>';
             echo '<p class="muted small">客户端选「订阅 / Subscription」→ 粘贴链接即可。同一套餐续费会自动叠加；不同套餐会新建独立订阅。用量每分钟自动同步。</p>';
@@ -883,8 +881,7 @@ elseif (preg_match('#^/order/([A-Za-z0-9]+)$#', $path, $m)) {
                 echo '</details>';
             }
 
-            echo "<script src=\"/assets/qrcode.min.js\"></script>";
-            echo "<script>(function(){var el=document.getElementById('qr');if(el&&window.QRCode&&document.getElementById('suburl').value){new QRCode(el,{text:document.getElementById('suburl').value,width:196,height:196,correctLevel:QRCode.CorrectLevel.M});}})();"
+            echo "<script>(function(){})();"
                . "function copySub(b){var i=document.getElementById('suburl');i.select();i.setSelectionRange(0,9999);try{navigator.clipboard.writeText(i.value);}catch(e){document.execCommand('copy');}b.innerText='已复制';setTimeout(function(){b.innerText='复制';},1500);}</script>";
         } elseif ($o['status'] === 'pending') {
             echo '<a class="btn wide" href="/pay/' . e($o['order_no']) . '">去支付</a>';
@@ -2567,6 +2564,19 @@ elseif (preg_match('#^/admin/order/(\d+)$#', $path, $m)) {
     }
     $back = trim((string)($_POST['back'] ?? ''));
     redirect('/admin/orders' . ($back !== '' ? '?' . $back : ''));
+}
+
+elseif ($path === '/qr') {
+    $d = (string)($_GET['d'] ?? '');
+    $u = base64_decode(strtr($d, '-_', '+/'), true);
+    if (!is_string($u) || $u === '' || strlen($u) > 512 || !preg_match('#^https?://#i', $u)) { http_response_code(400); exit; }
+    $png = qr_png($u);
+    if ($png === '') { http_response_code(404); exit; }
+    header('Content-Type: image/png');
+    header('Cache-Control: public, max-age=604800');
+    header('Content-Length: ' . strlen($png));
+    echo $png;
+    exit;
 }
 
 elseif ($path === '/tutorial') {

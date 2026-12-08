@@ -762,3 +762,24 @@ function detect_region(string $adminUrl): array {
     }
     return ['ok' => false, 'msg' => '地区检测失败'];
 }
+
+/* 服务端生成二维码 PNG（避免依赖浏览器 JS/canvas） */
+function qr_png(string $text): string {
+    static $cache = [];
+    $key = md5($text);
+    if (array_key_exists($key, $cache)) return $cache[$key];
+    $bin = '';
+    foreach (['/usr/bin/qrencode', '/usr/local/bin/qrencode'] as $p) {
+        if (@is_executable($p)) { $bin = $p; break; }
+    }
+    if ($bin === '') return $cache[$key] = '';
+    $png = @shell_exec($bin . ' -t PNG -l M -s 12 -m 0 -o - ' . escapeshellarg($text) . ' 2>/dev/null');
+    if (!is_string($png) || strlen($png) < 100 || substr($png, 0, 4) !== "\x89PNG") $png = '';
+    return $cache[$key] = $png;
+}
+
+/* 二维码图片地址（普通 URL，兼容 pjax/缓存/各种手机浏览器） */
+function qr_src(string $text): string {
+    $u = rtrim(strtr(base64_encode($text), '+/', '-_'), '=');
+    return '/qr?d=' . $u . '&v=2';
+}

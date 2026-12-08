@@ -728,3 +728,9 @@ main.pj-enter{animation:pjIn .4s cubic-bezier(.2,.8,.2,1) both;will-change:opaci
 
 /* 订单卡：金额/地区/状态片段整体不拆行 */
 .orderitem .nw{white-space:nowrap}
+
+/* 二维码：服务端 PNG */
+.qrbox img.qrimg{width:196px;height:196px;display:block}
+.qrpay .payqr-img{display:inline-block;background:#fff;padding:14px;border-radius:14px;line-height:0;box-shadow:0 10px 30px -12px rgba(0,0,0,.5)}
+.qrpay .payqr-img img{width:220px;height:220px;display:block}
+@media (max-width:380px){.qrpay .payqr-img img{width:190px;height:190px}}
