@@ -725,3 +725,6 @@ main.pj-enter{animation:pjIn .4s cubic-bezier(.2,.8,.2,1) both;will-change:opaci
 @keyframes pjOut{to{opacity:0;transform:translateY(-12px)}}
 @keyframes pjIn{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
 @media (prefers-reduced-motion: reduce){main.pj-leave,main.pj-enter{animation:none!important}}
+
+/* 订单卡：金额/地区/状态片段整体不拆行 */
+.orderitem .nw{white-space:nowrap}

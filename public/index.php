@@ -948,26 +948,26 @@ elseif ($path === '/query') {
                     if (!$noExpire && $expTs > 0 && $expTs < time()) { $stTxt = '已到期'; $stCls = 'bad'; }
                 }
                 echo '<div class="orderitem"><div><b>' . e($r['plan_name']) . '</b> <span class="pill ' . $stCls . '">' . e($stTxt) . '</span>';
-                echo ' · ¥' . e(money((float)$r['amount']));
-                if (!empty($r['region'])) echo ' · 🌍 ' . e($r['region']);
-                echo '<div class="muted small">' . e($r['created_at']) . ' · ' . e($r['order_no']);
+                echo ' <span class="nw">· ¥' . e(money((float)$r['amount'])) . '</span>';
+                if (!empty($r['region'])) echo ' <span class="nw">· 🌍 ' . e($r['region']) . '</span>';
+                echo '<div class="muted small"><span class="nw">' . e($r['created_at']) . '</span> <span class="nw">· ' . e($r['order_no']) . '</span>';
                 if ($st === 'pending') {
                     $ts = (strtotime((string)$r['created_at']) ?: time()) + ORDER_TTL;
-                    echo ' · <span class="cdwrap">剩余 <span class="cd" data-ts="' . (int)$ts . '">--</span></span>';
+                    echo ' <span class="nw cdwrap">· 剩余 <span class="cd" data-ts="' . (int)$ts . '">--</span></span>';
                 }
                 if ($st === 'provisioned') {
-                    if ($quotaE > 0 && $usedE >= $quotaE) echo ' · <span style="color:var(--warn)">流量已用尽</span>';
+                    if ($quotaE > 0 && $usedE >= $quotaE) echo ' <span class="nw" style="color:var(--warn)">· 流量已用尽</span>';
                     if ($noExpire) {
-                        echo ' · <span style="color:var(--muted)">不限时</span>';
+                        echo ' <span class="nw" style="color:var(--muted)">· 不限时</span>';
                     } elseif ($expTs > 0 && $expTs < time()) {
-                        echo ' · <span style="color:var(--bad)">已于 ' . e(date('Y-m-d', $expTs)) . ' 到期</span>';
+                        echo ' <span class="nw" style="color:var(--bad)">· 已于 ' . e(date('Y-m-d', $expTs)) . ' 到期</span>';
                     } elseif ($expTs > 0) {
                         if ($expTs - time() < 86400) {
                             echo ' · <span style="color:var(--ok)">剩 <span class="cd" data-ts="' . (int)$expTs . '" data-dead="已到期" data-reload="0">--</span></span>';
                         } else {
                             echo ' · <span style="color:var(--ok)">剩 ' . (int)ceil(($expTs - time()) / 86400) . ' 天</span>';
                         }
-                        echo ' · <span style="color:var(--muted)">' . e(date('Y-m-d', $expTs)) . ' 到期</span>';
+                        echo ' <span class="nw" style="color:var(--muted)">· ' . e(date('Y-m-d', $expTs)) . ' 到期</span>';
                     }
                 }
                 echo '</div></div>';
