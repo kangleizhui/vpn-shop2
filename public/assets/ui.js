@@ -242,6 +242,12 @@
     }
   }
 
+  /* 供 pjax 换页后重新绑定新元素 */
+  window.__uiEnhance = function () {
+    document.querySelectorAll('select[data-nice]').forEach(enhance);
+    document.querySelectorAll('input[type=date][data-picker]').forEach(enhanceDate);
+  };
+
   /* ---------------- 启动 ---------------- */
   function boot() {
     tickCountdown();

@@ -136,6 +136,7 @@ function page_foot(): void {
     $c = cfg('contact');
     if ($c !== '') echo ' · 客服：' . e($c);
     echo '<script src="/assets/ui.js?v=' . (@filemtime(__DIR__ . '/assets/ui.js') ?: '1') . '"></script>';
+    echo '<script src="/assets/pjax.js?v=' . (@filemtime(__DIR__ . '/assets/pjax.js') ?: '1') . '"></script>';
     echo '</p></div></footer>' . seo_body_html() . '<script>(function(){var ts=document.querySelectorAll("main table");for(var i=0;i<ts.length;i++){var rs=ts[i].querySelectorAll("tr"),head=null;for(var j=0;j<rs.length;j++){if(rs[j].querySelector("th")){head=rs[j];break;}}if(!head)continue;var ls=[],cs=head.children;for(var k=0;k<cs.length;k++)ls.push(cs[k].textContent.trim());for(var m=0;m<rs.length;m++){if(rs[m]===head)continue;var tds=rs[m].children;for(var n=0;n<tds.length;n++){if(ls[n])tds[n].setAttribute("data-label",ls[n]);}}}})();</script></body></html>';
 }
 function alerts(): void {

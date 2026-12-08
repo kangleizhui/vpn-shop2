@@ -717,3 +717,11 @@ a,button,.nsel-btn{-webkit-tap-highlight-color:var(--accent-16)}
   .hero .sub{font-size:14.5px}
   .hero-cta .btn{flex:1 1 auto}
 }
+
+/* 站内无刷新切换：进退场 + 顶部进度线 */
+#pjbar{position:fixed;left:0;top:0;height:2px;width:0;z-index:9999;pointer-events:none;opacity:0;background:linear-gradient(90deg,var(--accent,#7fbf95),var(--primary,#2f6b45));box-shadow:0 0 10px var(--accent-38,rgba(127,191,149,.38))}
+main.pj-leave{animation:pjOut .15s cubic-bezier(.4,0,1,1) both;will-change:opacity,transform}
+main.pj-enter{animation:pjIn .4s cubic-bezier(.2,.8,.2,1) both;will-change:opacity,transform}
+@keyframes pjOut{to{opacity:0;transform:translateY(-12px)}}
+@keyframes pjIn{from{opacity:0;transform:translateY(18px)}to{opacity:1;transform:none}}
+@media (prefers-reduced-motion: reduce){main.pj-leave,main.pj-enter{animation:none!important}}
