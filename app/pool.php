@@ -126,7 +126,11 @@ function pool_sync(int $subId, bool $enforce = true): array {
             if ($lr > $maxReset) $maxReset = $lr;
             // 全地区：面板值只取增量自己记账，面板重置/换号/加减服务器都不会让总量倒退
             $prev = (float)($a['panel_used'] ?? 0);
-            $delta = $usage >= $prev ? ($usage - $prev) : $usage;
+            // SQLite 存浮点会四舍五入到 15 位，直接用 >= 比较会出现 1e-15 的反向误差，
+            // 被误判成「面板被重置」而把整段用量重复加一次（每分钟 +1 份）。留 1KB 容差。
+            $diff = $usage - $prev;
+            if ($diff >= -0.000001) { $delta = max(0.0, $diff); }
+            else { $delta = $usage; }
             $items[] = ['acc' => $a, 'srv' => $srv, 'panel' => $panel, 'usage' => $usage, 'limit' => $limit,
                         'enabled' => $enabled, 'seen' => $seen, 'delta' => $delta];
             $total += $delta;
