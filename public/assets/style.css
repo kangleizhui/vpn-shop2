@@ -734,3 +734,7 @@ main.pj-enter{animation:pjIn .4s cubic-bezier(.2,.8,.2,1) both;will-change:opaci
 .qrpay .payqr-img{display:inline-block;background:#fff;padding:14px;border-radius:14px;line-height:0;box-shadow:0 10px 30px -12px rgba(0,0,0,.5)}
 .qrpay .payqr-img img{width:220px;height:220px;display:block}
 @media (max-width:380px){.qrpay .payqr-img img{width:190px;height:190px}}
+
+/* 筛选下拉/日期弹层：提到最上层，避免被后续模块压住或被面板裁切 */
+.nsel.open,.dp.open{position:relative;z-index:120}
+.panel:has(.nsel),.panel:has(.dp){overflow:visible}
