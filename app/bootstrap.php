@@ -236,6 +236,15 @@ function ago_text(string $ts): string {
     return date('Y-m-d', $t);
 }
 
+/** 最近使用文案：在线优先显示「在线」，否则回落到相对时间 */
+function seen_text(string $ts, ?bool $online = null): string {
+    $ts = trim($ts);
+    if ($online === true) return '在线';
+    $t = $ts !== '' ? (int)strtotime($ts) : 0;
+    if ($online === null && $t > 0 && time() - $t < 60) return '在线';
+    return ago_text($ts);
+}
+
 function seed_plans(PDO $pdo): void {
     if ((int)$pdo->query("SELECT COUNT(*) FROM plans")->fetchColumn() > 0) return;
     $st = $pdo->prepare("INSERT INTO plans (name,days,traffic_gb,price,enabled,sort,badge,descr,scope,kind,reset_mode)
