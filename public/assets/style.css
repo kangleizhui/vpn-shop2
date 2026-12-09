@@ -491,7 +491,7 @@ details.cred .credbody,details.method .methodbody{padding:2px 0 14px}
 .menubtn:active{background:var(--accent-12)}
 .mask{position:fixed;inset:0;background:rgba(0,0,0,.5);z-index:70;opacity:0;pointer-events:none;transition:opacity .18s}
 .mask.on{opacity:1;pointer-events:auto}
-.drawer{position:fixed;top:0;right:0;bottom:0;width:252px;max-width:82vw;background:#0c1a13;border-left:1px solid var(--accent-16);transform:translateX(110%);transition:transform .22s ease;z-index:80;padding:16px 12px;overflow:auto}
+.drawer{position:fixed;top:0;right:0;bottom:0;width:46vw;max-width:260px;background:#0c1a13;border-left:1px solid var(--accent-16);transform:translateX(110%);transition:transform .22s ease;z-index:80;padding:16px 12px;overflow:auto}
 .drawer.on{transform:none}
 .drawerhd{font-size:12px;color:var(--muted);padding:6px 12px 10px;letter-spacing:.06em}
 .drawer a{display:block;padding:11px 12px;border-radius:9px;color:var(--text);text-decoration:none;font-size:14px}
