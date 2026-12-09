@@ -1078,9 +1078,12 @@ elseif ($path === '/admin') {
     $rows = [];
     $nowTs = time();
     // 一次聚合拿到所有池的账号数，避免每个订阅一次 COUNT
-    $accCounts = [];
-    foreach (db()->query("SELECT sub_id, COUNT(*) c FROM sub_accounts GROUP BY sub_id") as $r) {
-        $accCounts[(int)$r['sub_id']] = (int)$r['c'];
+    $accCounts = []; $subUuids = [];
+    foreach (db()->query("SELECT sub_id, uuid FROM sub_accounts") as $r) {
+        $sid0 = (int)$r['sub_id'];
+        $accCounts[$sid0] = ($accCounts[$sid0] ?? 0) + 1;
+        $uu0 = strtolower(trim((string)$r['uuid']));
+        if ($uu0 !== '') $subUuids[$sid0][] = $uu0;
     }
     foreach ($subs as $sb) {
         $exp = strtotime((string)$sb['expire_at']) ?: 0;
@@ -1091,6 +1094,7 @@ elseif ($path === '/admin') {
             'expire' => $exp, 'nodes' => $n, 'status' => (string)$sb['status'],
             'token' => (string)$sb['token'], 'seen' => (string)($sb['last_seen'] ?? ''),
             'edit' => '/admin/subs/' . (int)$sb['id'] . '/edit',
+            'uuids' => $subUuids[(int)$sb['id']] ?? [],
         ];
     }
     $uuidIdx = [];
@@ -1116,9 +1120,43 @@ elseif ($path === '/admin') {
             'status' => $exp < $nowTs ? 'expired' : ((float)$o['traffic_gb'] > 0 && (float)$o['used_gb'] >= (float)$o['traffic_gb'] ? 'exhausted' : 'active'),
             'token' => (string)($o['sub_token'] ?? ''), 'seen' => (string)($o['last_seen'] ?? ''),
             'edit' => '/admin/orders/' . (string)$o['order_no'] . '/edit',
+            'uuids' => $uk !== '' ? [$uk] : [],
         ];
         if ($uk !== '') $uuidIdx[$uk] = count($rows) - 1;
     }
+    usort($rows, fn($a, $b) => $b['used'] <=> $a['used']);
+
+    // 同一用户多个套餐：折叠成一行（同一面板账号用量不重复累加，额度相加，到期取最晚）
+    $folded = [];
+    foreach ($rows as $r) {
+        $mk = strtolower(trim((string)$r['email']));
+        if ($mk === '') { $folded['_row' . count($folded)] = $r; continue; }
+        $uu = array_values(array_unique(array_map('strtolower', (array)($r['uuids'] ?? []))));
+        if (!isset($folded[$mk])) {
+            $r['uuids'] = $uu; $r['plans'] = 1; $r['labels'] = [(string)$r['label']];
+            $folded[$mk] = $r;
+            continue;
+        }
+        $f = &$folded[$mk];
+        $overlap = $uu && $f['uuids'] && array_intersect($uu, $f['uuids']);
+        $f['used'] = $overlap ? max((float)$f['used'], (float)$r['used']) : ((float)$f['used'] + (float)$r['used']);
+        $f['quota'] += (float)$r['quota'];
+        $f['expire'] = max((int)$f['expire'], (int)$r['expire']);
+        if ((string)$r['seen'] > (string)$f['seen']) $f['seen'] = (string)$r['seen'];
+        $f['uuids'] = array_values(array_unique(array_merge((array)$f['uuids'], $uu)));
+        $f['plans'] += 1;
+        $f['labels'][] = (string)$r['label'];
+        unset($f);
+    }
+    foreach ($folded as &$f) {
+        if ((int)$f['expire'] < $nowTs) $f['status'] = 'expired';
+        elseif ((float)$f['quota'] > 0 && (float)$f['used'] >= (float)$f['quota']) $f['status'] = 'exhausted';
+        else $f['status'] = 'active';
+        $f['label'] = implode(' · ', array_slice(array_values(array_unique($f['labels'] ?? [(string)$f['label']])), 0, 3));
+        $f['multi'] = (int)($f['plans'] ?? 1) > 1;
+    }
+    unset($f);
+    $rows = array_values($folded);
     usort($rows, fn($a, $b) => $b['used'] <=> $a['used']);
 
     $totalQuota = array_sum(array_column($rows, 'quota'));
@@ -1278,12 +1316,15 @@ elseif ($path === '/admin') {
             $barCls = $pct >= 95 ? 'bad' : ($pct >= 75 ? 'warn' : 'ok');
             $days = (int)floor(($r['expire'] - $nowTs) / 86400);
             $expTxt = expire_label($r['expire']);
-            $leftTxt = $days >= 0 ? ($days . ' 天') : '已过期';
-            $leftCls = $days < 0 ? 'bad' : ($days <= 7 ? 'warn' : '');
+            $leftTxt = $expTxt === '不限时' ? '不限时' : ($days >= 0 ? ($days . ' 天') : '已过期');
+            $leftCls = $expTxt === '不限时' ? '' : ($days < 0 ? 'bad' : ($days <= 7 ? 'warn' : ''));
             $stMap = ['active' => ['正常', 'ok'], 'exhausted' => ['流量用尽', 'bad'], 'expired' => ['已到期', 'bad']];
             [$stTxt, $stCls] = $stMap[$r['status']] ?? [$r['status'], ''];
-            echo '<tr><td><b>' . e($r['email']) . '</b></td>';
-            echo '<td><span class="pill">' . e($r['label']) . '</span></td>';
+            $mailUrl = trim((string)$r['email']) !== '' ? '/admin/users/' . rawurlencode((string)$r['email']) : '/admin/users';
+            echo '<tr><td><a href="' . e($mailUrl) . '"><b>' . e($r['email']) . '</b></a></td>';
+            echo '<td><span class="pill">' . e($r['label']) . '</span>';
+            if (!empty($r['multi'])) echo ' <span class="muted small">' . (int)$r['plans'] . ' 个套餐</span>';
+            echo '</td>';
             echo '<td><div class="mrow"><span>' . e(gb_text($r['used'])) . ' / ' . ($r['quota'] > 0 ? e(gb_text($r['quota'])) : '不限量') . '</span><span class="muted small">' . pct_text($pct) . '</span></div>';
             echo '<div class="progress"><i class="' . $barCls . '" style="width:' . pct_width($pct) . '"></i></div></td>';
             echo '<td class="small">' . e($expTxt) . '</td>';
@@ -1291,8 +1332,13 @@ elseif ($path === '/admin') {
             echo '<td class="small">' . e(seen_text((string)$r['seen'])) . '</td>';
             echo '<td><span class="pill ' . $stCls . '">' . e($stTxt) . '</span></td>';
             echo '<td><div style="display:flex;gap:6px;flex-wrap:wrap">';
-            if ($r['token'] !== '') echo '<a class="btn xs ghost" target="_blank" href="/s/' . e($r['token']) . '">查看</a>';
-            echo '<a class="btn xs" href="' . e($r['edit']) . '">编辑</a></div></td></tr>';
+            if (!empty($r['multi'])) {
+                echo '<a class="btn xs" href="' . e($mailUrl) . '">详情</a>';
+            } else {
+                if ($r['token'] !== '') echo '<a class="btn xs ghost" target="_blank" href="/s/' . e($r['token']) . '">查看</a>';
+                echo '<a class="btn xs" href="' . e($r['edit']) . '">编辑</a>';
+            }
+            echo '</div></td></tr>';
         }
         if (!$rows) echo '<tr><td colspan="8" class="center muted">还没有订阅数据，卖出第一单后这里会自动出现</td></tr>';
         echo '</table></div>';
