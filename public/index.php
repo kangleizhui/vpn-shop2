@@ -26,6 +26,9 @@ function page_head(string $title): void {
     echo '<title>' . e($seo['title']) . '</title>';
     echo seo_head_html($seo);
     echo '<meta name="theme-color" content="' . e(theme_params()['primary']) . '">';
+    echo '<link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48">';
+    echo '<link rel="icon" href="/favicon.svg" type="image/svg+xml">';
+    echo '<link rel="apple-touch-icon" href="/apple-touch-icon.png">';
     echo '<link rel="stylesheet" href="/assets/style.css?v=' . (@filemtime(__DIR__ . '/assets/style.css') ?: '1') . '">';
     echo theme_css();
     echo '</head><body>';
