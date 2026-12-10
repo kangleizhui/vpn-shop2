@@ -302,7 +302,8 @@ function seo_head_html(array $m): string
 
     $h .= seo_jsonld($m);
     $h .= seo_analytics();
-    if (trim($s['head_code']) !== '') $h .= "\n" . $s['head_code'] . "\n";
+    $hc = trim((string)$s['head_code']);
+    if ($hc !== '' && $hc !== '0') $h .= "\n" . $hc . "\n";
     return $h;
 }
 
@@ -329,7 +330,8 @@ function seo_analytics(): string
 function seo_body_html(): string
 {
     $s = seo_all();
-    return trim($s['body_code']) !== '' ? "\n" . $s['body_code'] . "\n" : '';
+    $bc = trim((string)$s['body_code']);
+    return ($bc !== '' && $bc !== '0') ? "\n" . $bc . "\n" : '';
 }
 
 /* ================= robots.txt / sitemap.xml ================= */
@@ -590,7 +592,10 @@ function seo_save(array $post, array $files, string &$err = ''): void
              'verify_google','verify_bing','verify_baidu','verify_yandex','verify_360','verify_sogou',
              'ga4','baidu_hm','cf_token','head_code','body_code','baidu_push_token','indexnow_key'];
     foreach ($text as $k) {
-        if (array_key_exists('seo_' . $k, $post)) set_setting('seo_' . $k, trim((string)$post['seo_' . $k]));
+        if (!array_key_exists('seo_' . $k, $post)) continue;
+        $v = trim((string)$post['seo_' . $k]);
+        if (in_array($k, ['head_code', 'body_code'], true) && $v === '0') $v = '';
+        set_setting('seo_' . $k, $v);
     }
     if (isset($post['seo_section'])) {
         foreach (['enabled','canonical_on','sitemap_on','noindex_query','noindex_private','og_on','twitter_on','jsonld_on'] as $k) {
